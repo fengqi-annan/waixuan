@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      2.9.7
+// @version      2.9.8
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值并按空档挑好预约时间；支持工作台 #dsh-fill= 推送与「贴」/ Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v2.9.7 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v2.9.8 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项、带出上次基地/社区，并挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或点页签条「贴」/ 按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '2.9.7';
+	var VERSION = '2.9.8';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -714,8 +714,9 @@ function summarizeDashboard(counts) {
 	var monthValid = effectiveValidBase === null ? null : effectiveValidBase + (mCrossValid && mCrossValid > 0 ? mCrossValid : 0);
 	var monthInvalidAttend = numOrNull(c.monthInvalidAttend);
 	var monthArrivedRaw = numOrNull(c.monthArrived);
+	var crossDelta = mCrossValid && mCrossValid > 0 ? mCrossValid : 0;
 	var monthArrived = monthArrivedRaw !== null
-		? monthArrivedRaw
+		? monthArrivedRaw + crossDelta
 		: (monthValid !== null && monthInvalidAttend !== null ? monthValid + monthInvalidAttend : null);
 	return {
 		totalTrained: totalTrained,
@@ -767,9 +768,9 @@ function parseLogListDataUrlFromHtml(html) {
 		+ '&req.attachFilterSql=' + attachSql + '&req.orderBy=';
 }
 
-function isCrossMonthInvalidToValid(logs, monthStart) {
+function crossMonthValidYmd(logs, monthStart) {
 	var list = Array.isArray(logs) ? logs.slice() : [];
-	if (!list.length || !monthStart) return false;
+	if (!list.length || !monthStart) return '';
 	var toSortKey = function (r) {
 		var raw = String((r && (r.create_time || r.modify_time)) || '').trim().replace(/\//g, '-');
 		var m = /(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}):(\d{1,2}))?/.exec(raw);
@@ -791,7 +792,7 @@ function isCrossMonthInvalidToValid(logs, monthStart) {
 			|| txt === '面试拒绝' || txt === '取消培训' || txt === '已培训' || txt === '等待培训';
 	};
 	var lastBefore = '';
-	var hasValidInMonth = false;
+	var firstValidYmd = '';
 	for (var i = 0; i < list.length; i += 1) {
 		var r = list[i];
 		if (!r) continue;
@@ -802,10 +803,33 @@ function isCrossMonthInvalidToValid(logs, monthStart) {
 			if (isInvalidOp(txt)) lastBefore = 'invalid';
 			else if (isValidOp(txt)) lastBefore = 'valid';
 		} else if (isValidOp(txt)) {
-			hasValidInMonth = true;
+			if (!firstValidYmd) firstValidYmd = ymd;
 		}
 	}
-	return lastBefore === 'invalid' && hasValidInMonth;
+	return lastBefore === 'invalid' ? firstValidYmd : '';
+}
+
+function isCrossMonthInvalidToValid(logs, monthStart) {
+	return Boolean(crossMonthValidYmd(logs, monthStart));
+}
+
+function mergeCrossDatesIntoDaily(dailyMap, crossDates, ym) {
+	var out = Object.assign({}, dailyMap && typeof dailyMap === 'object' ? dailyMap : {});
+	var prefix = String(ym || '').trim() + '-';
+	if (!/^\d{4}-\d{2}-$/.test(prefix)) return out;
+	var vals = Array.isArray(crossDates)
+		? crossDates
+		: (crossDates && typeof crossDates === 'object' ? Object.keys(crossDates).map(function (k) { return crossDates[k]; }) : []);
+	for (var i = 0; i < vals.length; i += 1) {
+		var ymd = normalizeLogYmd(vals[i]);
+		if (ymd && ymd.indexOf(prefix) === 0) {
+			var dd = ymd.slice(prefix.length, prefix.length + 2);
+			if (/^\d{2}$/.test(dd)) {
+				out[dd] = (out[dd] || 0) + 1;
+			}
+		}
+	}
+	return out;
 }
 
 function collectCrossMonthCandidateIds(rows, monthStart) {
@@ -895,6 +919,7 @@ function summarizeMonthRows(rows, totalCount, ym) {
 	}
 	var tc = Number(totalCount);
 	counts.monthArrived = Number.isFinite(tc) && tc >= list.length ? tc : list.length;
+	counts.monthInvalidAttend = Math.max(0, counts.monthArrived - validRows.length);
 	counts.monthDaily = extractMonthDailyCounts(validRows, ym);
 	return counts;
 }
@@ -3692,17 +3717,19 @@ function formatNumberCopyText(row, mode) {
 				count: entry.count,
 				ids: Array.isArray(entry.ids) ? entry.ids : [],
 				names: Array.isArray(entry.names) ? entry.names : [],
+				dates: entry.dates && typeof entry.dates === 'object' ? entry.dates : {},
 			};
 		}
 		return null;
 	}
 
-	function saveCachedMonthCrossResult(monthStart, count, ids, names) {
+	function saveCachedMonthCrossResult(monthStart, count, ids, names, dates) {
 		var cache = readCrossCache();
 		cache['month_scanned:' + monthStart] = {
 			count: Number(count || 0),
 			ids: Array.isArray(ids) ? ids : [],
 			names: Array.isArray(names) ? names : [],
+			dates: dates && typeof dates === 'object' ? dates : {},
 		};
 		writeCrossCache(cache);
 	}
@@ -3710,22 +3737,27 @@ function formatNumberCopyText(row, mode) {
 	/** 查询单条记录的日志页 + ListData，判断是否属于「上月无效 -> 本月改判入职/流失」（已判定过的写入本地缓存避免重复查）。 */
 	function fetchCrossMonthInvalidToValidCount(ids, monthStart, onProgress) {
 		var list = Array.isArray(ids) ? ids : [];
-		if (!list.length) return Promise.resolve({ count: 0, ids: [] });
+		if (!list.length) return Promise.resolve({ count: 0, ids: [], dates: {} });
 		var cache = readCrossCache();
 		var cacheDirty = false;
 		var validIds = [];
+		var validDates = {};
 		var missing = [];
 		for (var i = 0; i < list.length; i += 1) {
 			var cid = String(list[i] || '').trim();
 			if (!cid) continue;
 			var ck = monthStart + ':' + cid;
-			if (cache[ck] === 1 || cache[ck] === 0) {
-				if (cache[ck] === 1) validIds.push(cid);
+			var cv = cache[ck];
+			if (typeof cv === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cv)) {
+				validIds.push(cid);
+				validDates[cid] = cv;
+			} else if (cv === 0) {
+				// 明确非跨月改判
 			} else {
 				missing.push(cid);
 			}
 		}
-		if (!missing.length) return Promise.resolve({ count: validIds.length, ids: validIds });
+		if (!missing.length) return Promise.resolve({ count: validIds.length, ids: validIds, dates: validDates });
 		var idx = 0;
 		var next = function () {
 			if (idx >= missing.length) {
@@ -3738,7 +3770,7 @@ function formatNumberCopyText(row, mode) {
 						writeCrossCache(cache);
 					} catch (e) { /* ignore */ }
 				}
-				return Promise.resolve({ count: validIds.length, ids: validIds });
+				return Promise.resolve({ count: validIds.length, ids: validIds, dates: validDates });
 			}
 			var id = missing[idx];
 			idx += 1;
@@ -3760,10 +3792,13 @@ function formatNumberCopyText(row, mode) {
 				});
 			}).then(function (j) {
 				if (!j || !Array.isArray(j.data)) return;
-				var hit = isCrossMonthInvalidToValid(j.data, monthStart);
-				cache[monthStart + ':' + id] = hit ? 1 : 0;
+				var hitYmd = crossMonthValidYmd(j.data, monthStart);
+				cache[monthStart + ':' + id] = hitYmd || 0;
 				cacheDirty = true;
-				if (hit) validIds.push(id);
+				if (hitYmd) {
+					validIds.push(id);
+					validDates[id] = hitYmd;
+				}
 			}).catch(function () { /* 单条日志拉取失败不缓存也不影响主流程 */ }).then(next);
 		};
 		return next();
@@ -3940,7 +3975,11 @@ function formatNumberCopyText(row, mode) {
 	function drawDashboardChart(maxVisibleDays) {
 		var canvas = byId(document, 'dsh-hm-chart-canvas');
 		var targetKey = byId(document, 'dsh-hm-chart-target-key');
-		var model = buildMonthChartModel(dashState.counts.monthDaily || {}, dashState.month, today(), dashState.goal);
+		var baseDaily = dashState.counts.monthDaily || {};
+		var chartDaily = Object.keys(baseDaily).length > 0
+			? mergeCrossDatesIntoDaily(baseDaily, dashState.counts.monthCrossDates || {}, dashState.month)
+			: baseDaily;
+		var model = buildMonthChartModel(chartDaily, dashState.month, today(), dashState.goal);
 		if (targetKey) targetKey.textContent = model.targetLabel;
 		if (!canvas) return;
 		if (dashState.counts.monthChartYm !== dashState.month) return;
@@ -4102,6 +4141,7 @@ function formatNumberCopyText(row, mode) {
 		['monthReject', 'raw'],
 		['monthCrossValid', 'raw'],
 		['monthCrossNames', 'arr'],
+		['monthCrossDates', 'obj'],
 		['monthFastValid', 'raw'],
 		['monthValidSource', 'str'],
 		['monthInvalidAttend', 'raw'],
@@ -4270,9 +4310,11 @@ function formatNumberCopyText(row, mode) {
 				tasks.push({ key: 'monthRejectFast', kind: 'fastReject', label: '月报 · 有效-不通过(速查)', spec: { interviewResult: '不通过', dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
 				dashState.counts.monthCrossValid = cachedMonthCross ? cachedMonthCross.count : 0;
 				dashState.counts.monthCrossNames = cachedMonthCross ? (cachedMonthCross.names || []) : [];
+				dashState.counts.monthCrossDates = cachedMonthCross ? (cachedMonthCross.dates || {}) : {};
 				ctx.crossResIds = cachedMonthCross ? (cachedMonthCross.ids || []) : [];
 				dashState.lastCrossResIds = ctx.crossResIds;
 				dashState.lastCrossResNames = dashState.counts.monthCrossNames;
+				dashState.lastCrossResDates = dashState.counts.monthCrossDates;
 				tasks.push({ key: 'monthTrainTrained', kind: 'count', label: '月报 · 入职-已培训(速查)', spec: { status: '已培训', dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
 				tasks.push({ key: 'monthTrainLost', kind: 'count', label: '月报 · 入职-流失(速查)', lastFastTrain: true, spec: { status: '流失', dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
 			} else {
@@ -4322,10 +4364,12 @@ function formatNumberCopyText(row, mode) {
 			if (!crossIds.length) {
 				dashState.counts.monthCrossValid = 0;
 				dashState.counts.monthCrossNames = [];
+				dashState.counts.monthCrossDates = {};
 				ctx.crossResIds = [];
 				dashState.lastCrossResIds = [];
 				dashState.lastCrossResNames = [];
-				saveCachedMonthCrossResult(ctx.mr.start, 0, [], []);
+				dashState.lastCrossResDates = {};
+				saveCachedMonthCrossResult(ctx.mr.start, 0, [], [], {});
 				if (dashState.counts.monthFastValid != null) dashState.monthLoading = false;
 				return;
 			}
@@ -4338,10 +4382,13 @@ function formatNumberCopyText(row, mode) {
 				dashState.counts.monthCrossValid = crossRes.count;
 				ctx.crossResIds = crossRes.ids || [];
 				var crossNames = extractCrossMonthNames(ctx.trainRows, ctx.crossResIds);
+				var crossDates = crossRes.dates && typeof crossRes.dates === 'object' ? crossRes.dates : {};
 				dashState.counts.monthCrossNames = crossNames;
+				dashState.counts.monthCrossDates = crossDates;
 				dashState.lastCrossResIds = ctx.crossResIds;
 				dashState.lastCrossResNames = crossNames;
-				saveCachedMonthCrossResult(ctx.mr.start, crossRes.count, ctx.crossResIds, crossNames);
+				dashState.lastCrossResDates = crossDates;
+				saveCachedMonthCrossResult(ctx.mr.start, crossRes.count, ctx.crossResIds, crossNames, crossDates);
 				if (dashState.counts.monthFastValid != null) dashState.monthLoading = false;
 			});
 		},
@@ -4448,6 +4495,7 @@ function formatNumberCopyText(row, mode) {
 				dashState.counts.monthFastValid = null;
 				dashState.counts.monthCrossValid = null;
 				dashState.counts.monthCrossNames = [];
+				dashState.counts.monthCrossDates = {};
 				dashState.counts.monthArrived = null;
 			}
 			if (includeMonthDetail || dashState.counts.monthChartYm !== dashState.month) {
@@ -4831,6 +4879,7 @@ function formatNumberCopyText(row, mode) {
 			if (dashState.lastCrossCheckedYm === dashState.month && Array.isArray(dashState.lastCrossResIds)) {
 				dashState.counts.monthCrossValid = dashState.lastCrossResIds.length;
 				dashState.counts.monthCrossNames = Array.isArray(dashState.lastCrossResNames) ? dashState.lastCrossResNames : [];
+				dashState.counts.monthCrossDates = dashState.lastCrossResDates && typeof dashState.lastCrossResDates === 'object' ? dashState.lastCrossResDates : {};
 				dashState.statusText = '跨月记录已核对（同会话复用，' + dashState.lastCrossResIds.length + ' 条）';
 				dashState.statusBad = false;
 				paintDashboard();
