@@ -135,26 +135,6 @@ function slotOfDay(rule, index, now = {}) {
 	return { ok: false, error: day + '：' + (slot.error || '排满了') };
 }
 
-function pickAcrossDays(rules, now = {}) {
-	const list = Array.isArray(rules) ? rules : [];
-	if (!list.length) return { ok: false, error: '没有可查的日子' };
-	const reasons = [];
-	for (let i = 0; i < list.length; i += 1) {
-		const got = slotOfDay(list[i], i, now);
-		if (got.ok) return got;
-		reasons.push(got.error);
-	}
-	return {
-		ok: false,
-		error: '近 ' + list.length + ' 天都排满了（' + reasons.join('；') + '）',
-	};
-}
-
-function slotFromDays(texts, now) {
-	const list = Array.isArray(texts) ? texts : [];
-	return pickAcrossDays(list.map((text) => parseRule(text)), now);
-}
-
 function pickLazySlot(dates, ask, now = {}) {
 	const list = Array.isArray(dates) ? dates : [];
 	if (!list.length) return Promise.resolve({ ok: false, error: '没有可查的日子' });
@@ -1277,11 +1257,9 @@ function formatNumberCopyText(row, mode) {
 	return num;
 }
 
-	/* ---------------------------------------------------------------- 小工具 */
-
-	function pad2(n) { return String(n).padStart(2, '0'); }
-	function isoOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
-	function today() { return isoOf(new Date()); }
+	/* ==================================================================
+	 * 01 env/net —— 对外提供：siteOrigin · toAbsUrl · xhrFallback · siteFetch
+	 * ================================================================== */
 
 	function siteOrigin() {
 		try {
@@ -1378,6 +1356,16 @@ function formatNumberCopyText(row, mode) {
 		}
 	}
 
+	/* ==================================================================
+	 * 02 utils —— 对外提供：topDoc · isTopFrame · byId · closestByClass · ensureStyle ·
+	 *   setClassFlag · isBtnDisabled · currentPath · lsGet/lsSet/lsJson · readCookie ·
+	 *   currentUserName · pad2 · isoOf · today · PAGE_SET_SNIPPET
+	 * ================================================================== */
+
+	function pad2(n) { return String(n).padStart(2, '0'); }
+	function isoOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+	function today() { return isoOf(new Date()); }
+
 	/** 优先取同源顶层 document（用于提示条和粘贴弹窗居中展示），拿不到就退回当前 document。 */
 	function topDoc() {
 		try {
@@ -1395,43 +1383,37 @@ function formatNumberCopyText(row, mode) {
 		try { return doc && typeof doc.getElementById === 'function' ? doc.getElementById(id) : null; } catch (error) { return null; }
 	}
 
-	function yyUrl() {
-		return '/Basic/ComponentAction/Post?req.synDataSource=' + encodeURIComponent(
-			'GetYyCount,ViewPage.Project.PageFactory+Xianxiazp+YaoYuePost,ViewPage.Project,Version=1.0.0.0,Culture=neutral,PublicKeyToken=null');
+	function readCookie(name) {
+		try {
+			var raw = String(document.cookie || '');
+			if (!raw) return '';
+			var parts = raw.split(';');
+			for (var i = 0; i < parts.length; i += 1) {
+				var pair = parts[i].trim();
+				if (pair.indexOf(name + '=') === 0) return pair.slice(name.length + 1);
+			}
+		} catch (error) { /* ignore */ }
+		return '';
 	}
 
-	/** 问网站：某个社区某天每个时段已经约了几个人（规则也在这段文字里）。 */
-	function askCount(organizeId, date) {
-		return siteFetch(yyUrl(), {
-			method: 'POST',
-			credentials: 'same-origin',
-			headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-			body: 'req.data_json=' + encodeURIComponent(JSON.stringify({ organize_id: organizeId, yy_interview_date: date })),
-		}).then(function (r) {
-			if (r && r.ok === false) return '';
-			return r.json();
-		}).then(function (j) {
-			return j && j.code === 0 ? String(j.data) : '';
-		}).catch(function () {
-			return '';
-		});
+	function currentUserName() {
+		var raw = readCookie('cook_user_name') || readCookie('cook_user_username') || '';
+		if (!raw) return '';
+		try { return decodeURIComponent(raw.replace(/\+/g, ' ')); } catch (error) { return raw; }
 	}
 
-	/**
-	 * 往后看几天（默认 10 天，按天懒加载问到有位置就停）。
-	 */
-	var DAYS_AHEAD = 10;
-
-	function nearestSlot(organizeId) {
-		var now = new Date();
-		var dates = [];
-		for (var i = 0; i < DAYS_AHEAD; i += 1) {
-			dates.push(isoOf(new Date(now.getTime() + i * 86400000)));
-		}
-		return pickLazySlot(dates, function (date) {
-			return askCount(organizeId, date);
-		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() });
+	function setClassFlag(el, cls, on) {
+		if (!el) return;
+		var cur = String(el.className || '');
+		var re = new RegExp('(?:^|\\s)' + cls + '(?=\\s|$)', 'g');
+		var has = re.test(cur);
+		if (on && !has) el.className = cur ? (cur + ' ' + cls) : cls;
+		else if (!on && has) el.className = cur.replace(re, ' ').replace(/\s+/g, ' ').trim();
 	}
+
+	/* ==================================================================
+	 * 03 feedback —— 对外提供：toast · showCopyPop · copyTextFallback
+	 * ================================================================== */
 
 	var tip = null;
 	function toast(text, bad) {
@@ -1443,6 +1425,7 @@ function formatNumberCopyText(row, mode) {
 		if (!hostBody) return;
 		if (!tip || tip.ownerDocument !== hostDoc) {
 			tip = hostDoc.createElement('div');
+			tip.id = 'dsh-wx-tip';
 			tip.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:99999;max-width:340px;padding:10px 13px;'
 				+ 'border-radius:8px;color:#fff;font-size:12px;line-height:1.7;white-space:pre-wrap;box-shadow:0 4px 16px rgba(0,0,0,.35)';
 			hostBody.appendChild(tip);
@@ -1454,8 +1437,101 @@ function formatNumberCopyText(row, mode) {
 		tip.__hide = window.setTimeout(function () { tip.style.display = 'none'; }, 12000);
 	}
 
+	function currentPath() {
+		try {
+			var loc = (window && window.location) || (typeof location !== 'undefined' ? location : null);
+			return String(loc && loc.pathname || '');
+		} catch (e) { return ''; }
+	}
+
+	function isBtnDisabled(btn) {
+		return Boolean(btn && btn.disabled) || String(btn && btn.className || '').indexOf('layui-btn-disabled') >= 0;
+	}
+
+	function ensureStyle(id, css) {
+		if (byId(document, id)) return;
+		var host = document.head || document.body || document.documentElement;
+		if (!host || typeof host.appendChild !== 'function') return;
+		var style = document.createElement('style');
+		style.id = id;
+		style.textContent = css;
+		try { host.appendChild(style); } catch (e) { /* ignore */ }
+	}
+
+	function lsGet(key, fallback) {
+		try {
+			if (!window.localStorage || typeof window.localStorage.getItem !== 'function') return fallback;
+			var v = window.localStorage.getItem(key);
+			return v == null ? fallback : v;
+		} catch (e) { return fallback; }
+	}
+
+	function lsSet(key, val) {
+		try {
+			if (!window.localStorage || typeof window.localStorage.setItem !== 'function') return false;
+			window.localStorage.setItem(key, String(val));
+			return true;
+		} catch (e) { return false; }
+	}
+
+	function lsJson(key, fallback) {
+		var raw = lsGet(key, null);
+		if (!raw) return fallback;
+		try {
+			var parsed = JSON.parse(raw);
+			return parsed == null ? fallback : parsed;
+		} catch (e) { return fallback; }
+	}
+
+	var PAGE_SET_SNIPPET = 'if(window.page&&window.page[k]){if(typeof window.page[k].set==="function"){window.page[k].set(v);}else{window.page[k].value=v;}}';
+
+	function closestByClass(el, cls, stopAt) {
+		var cur = el;
+		while (cur && cur !== stopAt) {
+			if (String(cur.className || '').indexOf(cls) >= 0) return cur;
+			cur = cur.parentElement || cur.parentNode;
+		}
+		return null;
+	}
+
+	function showCopyPop(text, x, y) {
+		if (!document.body) return;
+		var old = byId(document, 'dsh-copy-pop');
+		if (old && old.parentNode) old.parentNode.removeChild(old);
+		var pop = document.createElement('div');
+		pop.id = 'dsh-copy-pop';
+		pop.textContent = text;
+		var left = Math.max(8, Math.min(Number(x || 0) + 10, (window.innerWidth || 1000) - 180));
+		var top = Math.max(8, Number(y || 0) - 26);
+		pop.style.left = left + 'px';
+		pop.style.top = top + 'px';
+		document.body.appendChild(pop);
+		window.setTimeout(function () {
+			if (pop.parentNode) pop.parentNode.removeChild(pop);
+		}, 900);
+	}
+
+	function copyTextFallback(text) {
+		if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+			try {
+				navigator.clipboard.writeText(text).catch(function () { /* ignore */ });
+				return true;
+			} catch (e) { /* fallback */ }
+		}
+		try {
+			var ta = document.createElement('textarea');
+			ta.value = text;
+			ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+			document.body.appendChild(ta);
+			if (typeof ta.select === 'function') ta.select();
+			if (typeof document.execCommand === 'function') document.execCommand('copy');
+			if (ta.parentNode) ta.parentNode.removeChild(ta);
+			return true;
+		} catch (e) { return false; }
+	}
+
 	/* ==================================================================
-	 * 页签多开 + 顶部栏「贴」小入口
+	 * 04 tabs —— 对外提供：open* · duplicate · mountTabs · 拖拽/重命名 · header 观察器
 	 * ================================================================== */
 
 	function tabStrip() { return byId(document, 'LAY_app_tabs'); }
@@ -1535,9 +1611,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function openAsTab(url, title) {
-		if (openByLayui(url, title)) return true;
-		if (openViaPage(url, title)) return true;
-		return openManually(url, title);
+		return openByLayui(url, title) || openViaPage(url, title);
 	}
 
 	function tabCount() {
@@ -1550,7 +1624,6 @@ function formatNumberCopyText(row, mode) {
 		window.setTimeout(function () {
 			if (tabCount() > before) {
 				console.log('[邀约助手] 页签开出来了：' + title + '（' + url + '）');
-				toast('又开了一个：' + title + '（筛选条件各自设）');
 				return;
 			}
 			if (round === 0) {
@@ -1581,7 +1654,7 @@ function formatNumberCopyText(row, mode) {
 	function duplicate(node) {
 		var tab = tabOf(node) || activeTab();
 		if (!tab) { toast('没找到页签：这个按钮要在有页签条的那一层用', true); return; }
-		if (tab.url === 'home/console.html' || (node && node.querySelector && node.querySelector('.layui-icon-home'))) {
+		if ((node && isHomeTabLi(node)) || tab.url === 'home/console.html') {
 			toast('主页不支持复制副本', true);
 			return;
 		}
@@ -1594,15 +1667,8 @@ function formatNumberCopyText(row, mode) {
 		verifyOpened(url, title, before, 0);
 	}
 
-	var SIDEBAR_STATE_KEY = 'wx-invite-helper-sidebar-collapsed';
-
 	function ensureMainCompactStyles() {
-		if (byId(document, 'dsh-main-compact-styles')) return;
-		var host = document.head || document.body || document.documentElement;
-		if (!host || typeof host.appendChild !== 'function') return;
-		var style = document.createElement('style');
-		style.id = 'dsh-main-compact-styles';
-		style.textContent = ''
+		ensureStyle('dsh-main-compact-styles', ''
 			+ '.header{height:44px!important;padding:0 20px 0 0!important}'
 			+ '.header-left{height:44px!important;flex:none!important}'
 			+ '.header-nav-controls{margin-left:14px!important;gap:10px!important}'
@@ -1620,8 +1686,7 @@ function formatNumberCopyText(row, mode) {
 			+ '#LAY_app_tabs.dsh-merged-tabs .layadmin-tabs-select.layui-nav .layui-nav-item,#LAY_app_tabs.dsh-merged-tabs .layadmin-tabs-select.layui-nav .layui-nav-item>a{line-height:44px!important;height:44px!important}'
 			+ '#LAY_app_tabs.dsh-merged-tabs .layadmin-tabs-select.layui-nav .layui-nav-child{top:44px!important}'
 			+ '.layui-layout-admin .layui-body{top:44px!important}'
-			+ '#header-phone-btn{display:none!important}';
-		try { host.appendChild(style); } catch (e) { /* ignore */ }
+			+ '#header-phone-btn{display:none!important}');
 	}
 
 	function mountTabs() {
@@ -1655,13 +1720,6 @@ function formatNumberCopyText(row, mode) {
 		if (nativeSidebarBtn && !nativeSidebarBtn.__dshSyncHooked) {
 			nativeSidebarBtn.__dshSyncHooked = true;
 			nativeSidebarBtn.addEventListener('click', function () {
-				window.setTimeout(function () {
-					try {
-						var sb = document.querySelector ? document.querySelector('.sidebar') : null;
-						var isCol = Boolean(sb && String(sb.className || '').indexOf('collapsed') >= 0);
-						window.localStorage.setItem(SIDEBAR_STATE_KEY, isCol ? '1' : '0');
-					} catch (e) { /* ignore */ }
-				}, 30);
 				window.setTimeout(drawDashboardChart, 220);
 			});
 			try {
@@ -1688,9 +1746,7 @@ function formatNumberCopyText(row, mode) {
 			if (header && !header.__dshCtxBound) {
 				header.__dshCtxBound = true;
 				header.addEventListener('contextmenu', function (event) {
-					var target = event && event.target;
-					var el = target && target.nodeType === 1 ? target : (target && target.parentElement);
-					var li = el && el.closest ? el.closest('li') : null;
+					var li = closestLi(event && event.target);
 					if (!li) return;
 					event.preventDefault();
 					duplicate(li);
@@ -1760,7 +1816,7 @@ function formatNumberCopyText(row, mode) {
 	function beginRenameTab(li) {
 		if (!li || !li.querySelector) return;
 		var lid = String(li.getAttribute ? (li.getAttribute('lay-id') || '') : '');
-		if ((lid === 'home/console.html' || li.querySelector('.layui-icon-home')) && !li.querySelector('span')) return;
+		if (isHomeTabLi(li) && !li.querySelector('span')) return;
 		if (li.querySelector('.dsh-tab-rename-input')) return;
 		var span = li.querySelector('span');
 		if (!span) {
@@ -1798,17 +1854,28 @@ function formatNumberCopyText(row, mode) {
 		if (typeof input.select === 'function') input.select();
 	}
 
+	function setupHeaderObserver(header) {
+		if (!header || header.__dshHeaderObs || typeof MutationObserver !== 'function') return false;
+		try {
+			var obs = new MutationObserver(function (mutations) {
+				var hasChildList = !Array.isArray(mutations) || mutations.some(function (m) { return m && m.type === 'childList'; });
+				if (hasChildList && header.__dshInteractBound) ensureTabAttrs(header);
+				if (header.__dshHomeNativeLi) syncHeaderHomeBtn(header.__dshHomeNativeLi);
+			});
+			obs.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+			header.__dshHeaderObs = true;
+			return true;
+		} catch (error) {
+			return false;
+		}
+	}
+
 	function setupTabInteractions(header) {
 		ensureTabAttrs(header);
 		if (header.__dshInteractBound) return;
 		header.__dshInteractBound = true;
 
-		if (typeof MutationObserver === 'function') {
-			try {
-				var obs = new MutationObserver(function () { ensureTabAttrs(header); });
-				obs.observe(header, { childList: true });
-			} catch (error) { /* ignore */ }
-		}
+		setupHeaderObserver(header);
 
 		header.addEventListener('dblclick', function (event) {
 			if (!event || isCloseIcon(event.target)) return;
@@ -1970,24 +2037,15 @@ function formatNumberCopyText(row, mode) {
 		var searchBtn = byId(document, 'search_btn_PageList');
 		if (!searchForm || !searchBtn || !toolbarRight) return false;
 
-		var searchWrap = searchBtn;
-		while (searchWrap && searchWrap !== searchForm) {
-			if (String(searchWrap.className || '').indexOf('dropdown-menu') >= 0) break;
-			searchWrap = searchWrap.parentElement || searchWrap.parentNode;
-		}
-		if (!searchWrap || searchWrap === searchForm) searchWrap = searchBtn;
+		var searchWrap = closestByClass(searchBtn, 'dropdown-menu', searchForm) || searchBtn;
 
 		stripSearchDots(searchBtn);
 
 		// 1. 隐藏冗余的「日期筛选：」静态标签（避免 padding-top:8px 导致基线下沉且白占 72px 宽度）
 		var dateLbl = byId(document, 'label_');
 		if (dateLbl) {
-			var lblWrap = dateLbl;
-			while (lblWrap && lblWrap !== searchForm) {
-				if (String(lblWrap.className || '').indexOf('layui-input-inline') >= 0) break;
-				lblWrap = lblWrap.parentElement || lblWrap.parentNode;
-			}
-			if (lblWrap && lblWrap !== searchForm && lblWrap.style) {
+			var lblWrap = closestByClass(dateLbl, 'layui-input-inline', searchForm);
+			if (lblWrap && lblWrap.style) {
 				lblWrap.style.display = 'none';
 				if (lblWrap.setAttribute) lblWrap.setAttribute('data-dsh-hidden-label', '1');
 			}
@@ -2034,7 +2092,7 @@ function formatNumberCopyText(row, mode) {
 				if (typeof searchBtn.click === 'function') searchBtn.click();
 			});
 			var syncProxy = function () {
-				var disabled = Boolean(searchBtn.disabled) || String(searchBtn.className || '').indexOf('layui-btn-disabled') >= 0;
+				var disabled = isBtnDisabled(searchBtn);
 				proxy.disabled = disabled;
 				var cls = String(proxy.className || '').replace(/\blayui-btn-disabled\b/g, '').trim();
 				proxy.className = disabled ? (cls + ' layui-btn-disabled') : cls;
@@ -2071,14 +2129,12 @@ function formatNumberCopyText(row, mode) {
 		return true;
 	}
 
+	var STANDALONE_BAR_CSS = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0;';
+
 	/** 单独打开列表页（没有外层页签条）时，仅保留「仪表盘」胶囊（多选合并进标蓝行，粘贴可用 Alt+Shift+V）。 */
 	function mountStandalonePill() {
 		if (!isTopFrame() || tabStrip()) return;
-		var path = '';
-		try {
-			var loc = (window && window.location) || (typeof location !== 'undefined' ? location : null);
-			path = String(loc && loc.pathname || '');
-		} catch (error) { path = ''; }
+		var path = currentPath();
 		if (path.indexOf('Yaoyue/List') < 0) return;
 		if (!document.body || byId(document, 'dsh-wx-standalone-bar')) return;
 
@@ -2104,13 +2160,13 @@ function formatNumberCopyText(row, mode) {
 		var qfBar = byId(document, 'dsh-quick-filter-bar');
 		var qfRight = qfBar && qfBar.querySelector ? qfBar.querySelector('.dsh-qf-right') : null;
 		if (qfRight) {
-			bar.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0;';
+			bar.style.cssText = STANDALONE_BAR_CSS;
 			var sep = document.createElement('span');
 			sep.className = 'dsh-qf-sep';
 			qfRight.appendChild(sep);
 			qfRight.appendChild(bar);
 		} else if (toolbarRight && typeof toolbarRight.appendChild === 'function') {
-			bar.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0;';
+			bar.style.cssText = STANDALONE_BAR_CSS;
 			toolbarRight.appendChild(bar);
 			beautifyListToolbar(true);
 		} else {
@@ -2122,7 +2178,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	/* ==================================================================
-	 * 邀约列表页增强（v2.3.3）：
+	 * 05 list —— 对外提供：beautifyListToolbar · mountStandalonePill · setupListEnhancements
 	 *   - A3：折叠隐藏低频筛选项（面试官、性别、面试岗位、招聘渠道），按钮「展开/收起过滤条件」含非空防藏保护
 	 *   - B1+B2：快捷筛选胶囊（今日待面 / 今日已面 / 本月入职 / 重置）
 	 *   - B3：搜索框回车直筛（含 IME 保护与 page.* 同步）
@@ -2140,15 +2196,6 @@ function formatNumberCopyText(row, mode) {
 	var listTableRefitTimer = null;
 	var listTableReordering = false;
 
-	function setClassFlag(el, cls, on) {
-		if (!el) return;
-		var cur = String(el.className || '');
-		var re = new RegExp('(?:^|\\s)' + cls + '(?=\\s|$)', 'g');
-		var has = re.test(cur);
-		if (on && !has) el.className = cur ? (cur + ' ' + cls) : cls;
-		else if (!on && has) el.className = cur.replace(re, ' ').replace(/\s+/g, ' ').trim();
-	}
-
 	function isSplitListEmbed() {
 		try {
 			if (window.location && String(window.location.search || '').indexOf('dsh_split=1') >= 0) return true;
@@ -2158,12 +2205,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function ensureListEnhanceStyles() {
-		if (byId(document, 'dsh-list-enhance-styles')) return;
-		var host = document.head || document.body || document.documentElement;
-		if (!host || typeof host.appendChild !== 'function') return;
-		var style = document.createElement('style');
-		style.id = 'dsh-list-enhance-styles';
-		style.textContent = ''
+		ensureStyle('dsh-list-enhance-styles', ''
 			+ '.layui-elem-quote{padding:8px 10px!important;margin-top:6px!important;margin-bottom:6px!important}'
 			+ '#search_form_PageList{display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:6px!important;margin:0!important}'
 			+ '#search_form_PageList .layui-input-inline{margin:0!important;display:inline-flex;align-items:center}'
@@ -2194,19 +2236,16 @@ function formatNumberCopyText(row, mode) {
 			+ '#dsh-quick-filter-bar .dsh-seg-btn:hover{color:#1677ff;background:#eff6ff}'
 			+ '#dsh-quick-filter-bar .dsh-seg-btn.is-active{background:#1677ff;color:#fff;font-weight:600}'
 			+ '.layui-table-view[data-dsh-fitted="1"]{margin-bottom:0!important}'
-			+ '.layui-table-main td[data-field="number_code"],.layui-table-main td[data-field="wechat_username"],.layui-table-main td[data-field="wechat_user_id"],.layui-table-main td[data-field="boss_username"],.layui-table-main td[data-field="real_name"]{cursor:copy}'
+			+ Object.keys(LIST_COPY_FIELDS).map(function (f) { return '.layui-table-main td[data-field="' + f + '"]'; }).join(',') + '{cursor:copy}'
 			+ '#dsh-copy-pop{position:fixed;z-index:99999;pointer-events:none;padding:3px 9px;border-radius:999px;background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;font-size:11px;font-weight:600;box-shadow:0 3px 10px rgba(0,0,0,.12);white-space:nowrap}'
 			+ 'html[data-dsh-split-list="1"] .list-toolbar,html[data-dsh-split-list="1"] .list-toolbar-right,html[data-dsh-split-list="1"] #search_form_PageList{display:none!important}'
 			+ 'html[data-dsh-split-list="1"] #dsh-quick-filter-bar{margin-top:0!important;padding-top:0!important;border-top:0!important}'
-			+ 'html[data-dsh-split-list="1"] #dsh-filter-fold-btn,html[data-dsh-split-list="1"] #dsh-col-mode-btn,html[data-dsh-split-list="1"] #dsh-quick-filter-bar .dsh-qf-sep{display:none!important}';
-		try { host.appendChild(style); } catch (e) { /* ignore */ }
+			+ 'html[data-dsh-split-list="1"] #dsh-filter-fold-btn,html[data-dsh-split-list="1"] #dsh-col-mode-btn,html[data-dsh-split-list="1"] #dsh-quick-filter-bar .dsh-qf-sep{display:none!important}');
 	}
 
 	function readListNumCopyMode() {
-		try {
-			var v = window.localStorage.getItem(LIST_NUM_COPY_MODE_KEY);
-			if (v === 'only' || v === 'report' || v === 'month') return v;
-		} catch (e) { /* ignore */ }
+		var v = lsGet(LIST_NUM_COPY_MODE_KEY, '');
+		if (v === 'only' || v === 'report' || v === 'month') return v;
 		return 'month';
 	}
 
@@ -2220,19 +2259,11 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function readListFilterFolded() {
-		try {
-			var v = window.localStorage.getItem(LIST_FILTER_FOLD_KEY);
-			if (v === '0') return false;
-		} catch (e) { /* ignore */ }
-		return true;
+		return lsGet(LIST_FILTER_FOLD_KEY, null) !== '0';
 	}
 
 	function readListColMode() {
-		try {
-			var v = window.localStorage.getItem(LIST_COL_MODE_KEY);
-			if (v === 'all') return 'all';
-		} catch (e) { /* ignore */ }
-		return 'compact';
+		return lsGet(LIST_COL_MODE_KEY, '') === 'all' ? 'all' : 'compact';
 	}
 
 	function findFormControlsByName(form, fieldName) {
@@ -2259,12 +2290,7 @@ function formatNumberCopyText(row, mode) {
 	function findSearchFieldWrap(form, fieldName) {
 		var el = findVisibleFormControl(form, fieldName);
 		if (!el) return null;
-		var cur = el;
-		while (cur && cur !== form) {
-			if (String(cur.className || '').indexOf('layui-input-inline') >= 0) return cur;
-			cur = cur.parentElement || cur.parentNode;
-		}
-		return el.parentElement || el.parentNode || el;
+		return closestByClass(el, 'layui-input-inline', form) || el.parentElement || el.parentNode || el;
 	}
 
 	function applyListFilterFold() {
@@ -2330,27 +2356,19 @@ function formatNumberCopyText(row, mode) {
 		}
 		applyListFilterFold();
 
-		// 2. 通过 runInPage 在页面原生上下文同步 window.page.<field> + layui.form.render + 触发筛选
+		// 2. 通过 runInPage 在页面原生上下文同步 window.page.<field> + layui.form.render，再统一由外层点一次筛选避免沙箱双触发
 		var payload = JSON.stringify(fields);
-		var ran = runInPage('(function(map){try{'
+		runInPage('(function(map){try{'
 			+ 'var $=window.jQuery||window.$;'
 			+ 'Object.keys(map).forEach(function(k){'
 			+ 'var v=map[k];'
 			+ 'if($){$("#search_form_PageList [name=\\""+k+"\\"]").val(v);}'
-			+ 'if(window.page&&window.page[k]){'
-			+ 'if(typeof window.page[k].set==="function"){window.page[k].set(v);}'
-			+ 'else{window.page[k].value=v;}'
-			+ '}'
+			+ PAGE_SET_SNIPPET
 			+ '});'
 			+ 'if(window.layui&&window.layui.form){window.layui.form.render("select");}'
-			+ 'if($){var $b=$("#search_form_PageList #search_btn_PageList");if($b.length&&!$b.hasClass("layui-btn-disabled"))$b.click();}'
 			+ '}catch(e){console.error("[邀约助手] 快捷筛选同步失败：",e);}})(' + payload + ');');
-		// 若无 jQuery / 纯单测沙箱，直接点原生筛选按钮
-		var hasJq = false;
-		try { var w = pageWindow(); hasJq = Boolean(w && (w.jQuery || w.$)); } catch (e) { hasJq = false; }
-		if ((!ran || !hasJq) && searchBtn && typeof searchBtn.click === 'function') {
-			var disabled = Boolean(searchBtn.disabled) || String(searchBtn.className || '').indexOf('layui-btn-disabled') >= 0;
-			if (!disabled) searchBtn.click();
+		if (searchBtn && typeof searchBtn.click === 'function' && !isBtnDisabled(searchBtn)) {
+			searchBtn.click();
 		}
 	}
 
@@ -2431,7 +2449,7 @@ function formatNumberCopyText(row, mode) {
 		foldBtn.addEventListener('click', function (e) {
 			if (e && e.preventDefault) e.preventDefault();
 			var next = !readListFilterFolded();
-			try { window.localStorage.setItem(LIST_FILTER_FOLD_KEY, next ? '1' : '0'); } catch (err) { /* ignore */ }
+			lsSet(LIST_FILTER_FOLD_KEY, next ? '1' : '0');
 			applyListFilterFold();
 		});
 		right.appendChild(foldBtn);
@@ -2450,7 +2468,7 @@ function formatNumberCopyText(row, mode) {
 			b.addEventListener('click', function (e) {
 				if (e && e.preventDefault) e.preventDefault();
 				if (e && e.stopPropagation) e.stopPropagation();
-				try { window.localStorage.setItem(LIST_NUM_COPY_MODE_KEY, mode); } catch (err) { /* ignore */ }
+				lsSet(LIST_NUM_COPY_MODE_KEY, mode);
 				syncNumCopyModeUi();
 			});
 			return b;
@@ -2469,7 +2487,7 @@ function formatNumberCopyText(row, mode) {
 		colBtn.addEventListener('click', function (e) {
 			if (e && e.preventDefault) e.preventDefault();
 			var next = readListColMode() === 'compact' ? 'all' : 'compact';
-			try { window.localStorage.setItem(LIST_COL_MODE_KEY, next); } catch (err) { /* ignore */ }
+			lsSet(LIST_COL_MODE_KEY, next);
 			applyListTableColumns();
 			fitListTableHeight();
 		});
@@ -2482,10 +2500,10 @@ function formatNumberCopyText(row, mode) {
 					document.documentElement.setAttribute('data-dsh-split-list', '1');
 				}
 			} catch (err) { /* ignore */ }
-			if (toolbar && toolbar.style) toolbar.style.display = 'none';
+			if (toolbar.style) toolbar.style.display = 'none';
 			var toolbarRightEl = document.querySelector ? document.querySelector('.list-toolbar-right') : null;
 			if (toolbarRightEl && toolbarRightEl.style) toolbarRightEl.style.display = 'none';
-			if (form && form.style) form.style.display = 'none';
+			if (form.style) form.style.display = 'none';
 			foldBtn.style.display = 'none';
 			colBtn.style.display = 'none';
 			var seps = right.querySelectorAll ? right.querySelectorAll('.dsh-qf-sep') : [];
@@ -2499,7 +2517,7 @@ function formatNumberCopyText(row, mode) {
 		var standaloneBar = byId(document, 'dsh-wx-standalone-bar');
 		if (standaloneBar && standaloneBar.parentNode !== right) {
 			addSep();
-			standaloneBar.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0;';
+			standaloneBar.style.cssText = STANDALONE_BAR_CSS;
 			right.appendChild(standaloneBar);
 		}
 
@@ -2521,14 +2539,12 @@ function formatNumberCopyText(row, mode) {
 			if (tag !== 'input') return;
 			if (document.querySelector && document.querySelector('.layui-laydate')) return;
 			var searchBtn = byId(document, 'search_btn_PageList');
-			if (!searchBtn) return;
-			var disabled = Boolean(searchBtn.disabled) || String(searchBtn.className || '').indexOf('layui-btn-disabled') >= 0;
-			if (disabled) return;
+			if (!searchBtn || isBtnDisabled(searchBtn)) return;
 			if (event.preventDefault) event.preventDefault();
 			var name = String(target.getAttribute ? (target.getAttribute('name') || '') : (target.name || '')).trim();
 			var val = String(target.value == null ? '' : target.value);
 			if (name) {
-				runInPage('(function(k,v){try{if(window.page&&window.page[k]){if(typeof window.page[k].set==="function")window.page[k].set(v);else window.page[k].value=v;}}catch(e){}})('
+				runInPage('(function(k,v){try{' + PAGE_SET_SNIPPET + '}catch(e){}})('
 					+ JSON.stringify(name) + ',' + JSON.stringify(val) + ');');
 			}
 			if (typeof searchBtn.click === 'function') searchBtn.click();
@@ -2704,42 +2720,6 @@ function formatNumberCopyText(row, mode) {
 		}, 30);
 	}
 
-	function showCopyPop(text, x, y) {
-		if (!document.body) return;
-		var old = byId(document, 'dsh-copy-pop');
-		if (old && old.parentNode) old.parentNode.removeChild(old);
-		var pop = document.createElement('div');
-		pop.id = 'dsh-copy-pop';
-		pop.textContent = text;
-		var left = Math.max(8, Math.min(Number(x || 0) + 10, (window.innerWidth || 1000) - 180));
-		var top = Math.max(8, Number(y || 0) - 26);
-		pop.style.left = left + 'px';
-		pop.style.top = top + 'px';
-		document.body.appendChild(pop);
-		window.setTimeout(function () {
-			if (pop.parentNode) pop.parentNode.removeChild(pop);
-		}, 900);
-	}
-
-	function copyTextFallback(text) {
-		if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-			try {
-				navigator.clipboard.writeText(text).catch(function () { /* ignore */ });
-				return true;
-			} catch (e) { /* fallback */ }
-		}
-		try {
-			var ta = document.createElement('textarea');
-			ta.value = text;
-			ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
-			document.body.appendChild(ta);
-			if (typeof ta.select === 'function') ta.select();
-			if (typeof document.execCommand === 'function') document.execCommand('copy');
-			if (ta.parentNode) ta.parentNode.removeChild(ta);
-			return true;
-		} catch (e) { return false; }
-	}
-
 	function cellPlainText(td) {
 		if (!td) return '';
 		var cell = td.querySelector ? (td.querySelector('.layui-table-cell') || td) : td;
@@ -2807,7 +2787,7 @@ function formatNumberCopyText(row, mode) {
 		fitListTableHeight();
 		if (!window.__dshListResizeBound) {
 			window.__dshListResizeBound = true;
-			window.addEventListener('resize', function () { fitListTableHeight(); });
+			window.addEventListener('resize', function () { scheduleListTableSync(); });
 			window.setTimeout(scheduleListTableSync, 150);
 			window.setTimeout(scheduleListTableSync, 600);
 			window.setTimeout(scheduleListTableSync, 1400);
@@ -2822,14 +2802,21 @@ function formatNumberCopyText(row, mode) {
 							var tgt = mutations[mi] && mutations[mi].target;
 							var tid = tgt && tgt.id ? String(tgt.id) : '';
 							if (tid !== 'dsh-copy-pop' && tid !== 'dsh-wx-tip') {
-								var added = mutations[mi].addedNodes;
-								if (added && added.length) {
-									for (var ai = 0; ai < added.length; ai += 1) {
-										var aid = added[ai] && added[ai].id ? String(added[ai].id) : '';
-										if (aid !== 'dsh-copy-pop' && aid !== 'dsh-wx-tip') { onlySelfPop = false; break; }
-									}
-								} else {
+								var added = mutations[mi] && mutations[mi].addedNodes;
+								var removed = mutations[mi] && mutations[mi].removedNodes;
+								var hasMutNodes = Boolean((added && added.length) || (removed && removed.length));
+								if (!hasMutNodes) {
 									onlySelfPop = false;
+								} else {
+									var lists = [added, removed];
+									for (var li = 0; li < lists.length && onlySelfPop; li += 1) {
+										var list = lists[li];
+										if (!list || !list.length) continue;
+										for (var ai = 0; ai < list.length; ai += 1) {
+											var aid = list[ai] && list[ai].id ? String(list[ai].id) : '';
+											if (aid !== 'dsh-copy-pop' && aid !== 'dsh-wx-tip') { onlySelfPop = false; break; }
+										}
+									}
 								}
 							}
 							if (!onlySelfPop) break;
@@ -2845,8 +2832,47 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	/* ==================================================================
-	 * 那行红字（每小时还剩多少个）—— 兼容同框、跨 iframe 与沙箱环境
+	 * 06 form —— 对外提供：yyUrl · askCount · nearestSlot · ensureFocusSubmit ·
+	 *   watcher 注册表 · prefill · waitForForm（红字/聚焦/自动预填）
 	 * ================================================================== */
+
+	function yyUrl() {
+		return '/Basic/ComponentAction/Post?req.synDataSource=' + encodeURIComponent(
+			'GetYyCount,ViewPage.Project.PageFactory+Xianxiazp+YaoYuePost,ViewPage.Project,Version=1.0.0.0,Culture=neutral,PublicKeyToken=null');
+	}
+
+	/** 问网站：某个社区某天每个时段已经约了几个人（规则也在这段文字里）。 */
+	function askCount(organizeId, date) {
+		return siteFetch(yyUrl(), {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+			body: 'req.data_json=' + encodeURIComponent(JSON.stringify({ organize_id: organizeId, yy_interview_date: date })),
+		}).then(function (r) {
+			if (r && r.ok === false) return '';
+			return r.json();
+		}).then(function (j) {
+			return j && j.code === 0 ? String(j.data) : '';
+		}).catch(function () {
+			return '';
+		});
+	}
+
+	/**
+	 * 往后看几天（默认 10 天，按天懒加载问到有位置就停）。
+	 */
+	var DAYS_AHEAD = 10;
+
+	function nearestSlot(organizeId) {
+		var now = new Date();
+		var dates = [];
+		for (var i = 0; i < DAYS_AHEAD; i += 1) {
+			dates.push(isoOf(new Date(now.getTime() + i * 86400000)));
+		}
+		return pickLazySlot(dates, function (date) {
+			return askCount(organizeId, date);
+		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() });
+	}
 
 	function formFieldValues(doc) {
 		var names = ['c_date', 'jd_user_sn', 'organize_id', 'zp_channel', 'post', 'gender',
@@ -2989,6 +3015,7 @@ function formatNumberCopyText(row, mode) {
 			}
 			if (focusSubmit(doc)) window.clearInterval(timer);
 		}, 250);
+		recordWatcher(doc, 'focusTimer', timer);
 	}
 
 	/** 让网站把那行红字刷出来；社区还没选就先不动。 */
@@ -3015,7 +3042,7 @@ function formatNumberCopyText(row, mode) {
 				+ 'var fns=["organize_id__function","yy_interview_date__function","organize_id_0_function","yy_interview_date_0_function"];'
 				+ 'for(var i=0;i<fns.length;i+=1){if(typeof window[fns[i]]==="function"){window[fns[i]]();break;}}'
 				+ '}catch(e){}})();');
-			if (!bridged) console.log('[邀约助手] 读不到网站刷红字那个函数（沙箱），改为自己查一次');
+			if (!bridged) console.log('[邀约助手] 无法向页面注入刷红字脚本，改为自己查一次');
 		}
 		window.setTimeout(function () { fillCountLabel(doc); }, 1000);
 	}
@@ -3035,13 +3062,36 @@ function formatNumberCopyText(row, mode) {
 		return claimedDocs.indexOf(doc) >= 0;
 	}
 
+	function isDocAlive(doc) {
+		if (!doc) return false;
+		try { return 'defaultView' in doc ? Boolean(doc.defaultView) : true; } catch (e) { return false; }
+	}
+
+	function pruneWatchersAndClaimed() {
+		for (var ci = claimedDocs.length - 1; ci >= 0; ci -= 1) {
+			if (!isDocAlive(claimedDocs[ci])) claimedDocs.splice(ci, 1);
+		}
+		for (var wi = watchersList.length - 1; wi >= 0; wi -= 1) {
+			var wEntry = watchersList[wi];
+			if (!wEntry || !isDocAlive(wEntry.doc)) {
+				if (wEntry) {
+					if (wEntry.formTimer) window.clearInterval(wEntry.formTimer);
+					if (wEntry.slotTimer) window.clearInterval(wEntry.slotTimer);
+					if (wEntry.focusTimer) window.clearInterval(wEntry.focusTimer);
+				}
+				watchersList.splice(wi, 1);
+			}
+		}
+	}
+
 	function recordWatcher(doc, key, id) {
+		pruneWatchersAndClaimed();
 		var entry = null;
 		for (var i = 0; i < watchersList.length; i += 1) {
 			if (watchersList[i].doc === doc) { entry = watchersList[i]; break; }
 		}
 		if (!entry) {
-			entry = { doc: doc, formTimer: null, slotTimer: null };
+			entry = { doc: doc, formTimer: null, slotTimer: null, focusTimer: null };
 			watchersList.push(entry);
 		}
 		if (entry[key]) window.clearInterval(entry[key]);
@@ -3049,25 +3099,29 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function stopWatchers(doc) {
+		pruneWatchersAndClaimed();
 		for (var i = 0; i < watchersList.length; i += 1) {
 			if (watchersList[i].doc === doc) {
 				if (watchersList[i].formTimer) window.clearInterval(watchersList[i].formTimer);
 				if (watchersList[i].slotTimer) window.clearInterval(watchersList[i].slotTimer);
+				if (watchersList[i].focusTimer) window.clearInterval(watchersList[i].focusTimer);
 				watchersList[i].formTimer = null;
 				watchersList[i].slotTimer = null;
+				watchersList[i].focusTimer = null;
 			}
 		}
 	}
 
 	function claimDoc(doc) {
 		if (!doc) return;
+		pruneWatchersAndClaimed();
 		try { doc.__dshWxClipClaimed = true; } catch (error) { /* ignore */ }
 		if (claimedDocs.indexOf(doc) < 0) claimedDocs.push(doc);
 		stopWatchers(doc);
 	}
 
 	/* ==================================================================
-	 * 工作台联动 / 手动粘贴填入（#dsh-fill= 或 贴按钮 / Alt+Shift+V）
+	 * 07 clip —— 对外提供：panel · runClip · begin（工作台联动 / 手动粘贴填入）
 	 * ================================================================== */
 
 	function panel() {
@@ -3209,15 +3263,12 @@ function formatNumberCopyText(row, mode) {
 	var LAST_KEY = 'wx-invite-helper-last';
 
 	function remember(entry) {
-		try { window.localStorage.setItem(LAST_KEY, JSON.stringify(entry)); } catch (error) { /* 存不了就算了 */ }
+		lsSet(LAST_KEY, JSON.stringify(entry));
 	}
 
 	function remembered() {
-		try {
-			var raw = window.localStorage.getItem(LAST_KEY);
-			var data = raw ? JSON.parse(raw) : null;
-			return data && data.jd ? data : null;
-		} catch (error) { return null; }
+		var data = lsJson(LAST_KEY, null);
+		return data && data.jd ? data : null;
 	}
 
 	function selectOf(doc, name) { return doc.querySelector('[name=' + name + ']'); }
@@ -3241,8 +3292,14 @@ function formatNumberCopyText(row, mode) {
 				return;
 			}
 		} catch (error) { /* 还没就绪或沙箱，下面走 runInDoc */ }
-		if (runInDoc(doc, 'try{if(typeof layui!=="undefined"&&layui&&layui.form)layui.form.render();}catch(e){}')) {
-			state.rendered = true;
+		var root = doc.documentElement;
+		if (root && typeof root.removeAttribute === 'function') {
+			try { root.removeAttribute('data-dsh-wx-rendered'); } catch (e) { /* ignore */ }
+		}
+		if (runInDoc(doc, 'try{if(typeof layui!=="undefined"&&layui&&layui.form){layui.form.render();if(document.documentElement)document.documentElement.setAttribute("data-dsh-wx-rendered","1");}}catch(e){}')) {
+			if (!root || typeof root.getAttribute !== 'function' || root.getAttribute('data-dsh-wx-rendered') === '1') {
+				state.rendered = true;
+			}
 		}
 	}
 
@@ -3306,14 +3363,13 @@ function formatNumberCopyText(row, mode) {
 			}
 		}, 800);
 		recordWatcher(doc, 'formTimer', id);
-		return id;
 	}
 
 	/**
 	 * 盯着基地/社区：两个都选好了就去问最近的空档，把时间填上。
 	 * 只在"基地+社区换了"或"时间还空着"的时候填 —— 人手选过的时间不抢。
 	 */
-	function watchSlot(doc, onFilled) {
+	function watchSlot(doc) {
 		var lastPair = '';
 		var busy = false;
 		var id = window.setInterval(function () {
@@ -3337,21 +3393,19 @@ function formatNumberCopyText(row, mode) {
 				if (isClaimed(doc)) return;
 				lastPair = pair;
 				if (!slot.ok) { toast('这几天都没空档：时间段要你自己定（' + slot.error + '）', true); return; }
-				var stats = fillForm(doc, {
+				fillForm(doc, {
 					yy_interview_date: slot.date, yy_hour: slot.hour, yy_min: slot.minute,
 				}, {});
 				remember({ jd: jd.value, id: org.value, name: communityName, base: '' });
 				ensureFocusSubmit(doc);
 				console.log('[邀约助手] 时间填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '（' + slot.reason + '）');
 				toast('时间已按最近空档填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '\n（' + slot.reason + '）—— 核对后点「提交」');
-				if (typeof onFilled === 'function') onFilled(slot, stats);
 			}).catch(function (err) {
 				busy = false;
 				console.log('[邀约助手] 问占用失败：' + err);
 			});
 		}, 800);
 		recordWatcher(doc, 'slotTimer', id);
-		return id;
 	}
 
 	function prefill(doc) {
@@ -3377,11 +3431,13 @@ function formatNumberCopyText(row, mode) {
 
 	/** 监听手动打开「新增」；工作台接管时跳过，绝不覆盖工作台数据。 */
 	function waitForForm() {
-		var p = '';
-		try { p = String(window.location && window.location.pathname || ''); } catch (error) { p = ''; }
+		var p = currentPath();
 		if (p.indexOf('/Auth/Login') >= 0 || p.indexOf('/Interviewer/Log') >= 0) return;
 		var seen = [];
 		window.setInterval(function () {
+			for (var si = seen.length - 1; si >= 0; si -= 1) {
+				if (!isDocAlive(seen[si])) seen.splice(si, 1);
+			}
 			if (clipOpening) return;
 			var doc = formDoc();
 			if (!doc) return;
@@ -3392,7 +3448,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	/* ==================================================================
-	 * 主页仪表盘（小房子页签 / 页签栏「主」）：总计 / 月报（面试日期） / 日报
+	 * 08 dashboard —— 对外提供：installListSniffer · renderDashboard · bindNativeHomeTab · openHomeModal
 	 * ================================================================== */
 
 	var LIST_META_KEY = 'wx-invite-helper-list-meta';
@@ -3407,24 +3463,18 @@ function formatNumberCopyText(row, mode) {
 	var LIST_PAGE_PATH = '/XianxiaZp/Yaoyue/List';
 
 	function readHomeSplit() {
-		try {
-			return !(window.localStorage && window.localStorage.getItem(HOME_SPLIT_KEY) === '0');
-		} catch (error) { return true; }
+		return lsGet(HOME_SPLIT_KEY, null) !== '0';
 	}
 
 	function saveHomeSplit(on) {
-		try {
-			if (window.localStorage) window.localStorage.setItem(HOME_SPLIT_KEY, on ? '1' : '0');
-		} catch (error) { /* ignore */ }
+		lsSet(HOME_SPLIT_KEY, on ? '1' : '0');
 		return !!on;
 	}
 
 	function readHomeGoal() {
-		try {
-			var raw = window.localStorage.getItem(HOME_GOAL_KEY);
-			var n = Number(raw);
-			if (Number.isFinite(n) && n > 0) return Math.round(n);
-		} catch (error) { /* ignore */ }
+		var raw = lsGet(HOME_GOAL_KEY, null);
+		var n = Number(raw);
+		if (Number.isFinite(n) && n > 0) return Math.round(n);
 		return 60;
 	}
 
@@ -3432,53 +3482,28 @@ function formatNumberCopyText(row, mode) {
 		var n = Number(val);
 		if (!Number.isFinite(n) || n <= 0) return 60;
 		var g = Math.round(n);
-		try { window.localStorage.setItem(HOME_GOAL_KEY, String(g)); } catch (error) { /* ignore */ }
+		lsSet(HOME_GOAL_KEY, String(g));
 		return g;
 	}
 
 	function readHomePost() {
-		try {
-			var raw = window.localStorage.getItem(HOME_POST_KEY);
-			if (raw === null || raw === undefined) return String(FIXED.post || '');
-			var v = String(raw).trim();
-			if (v === '') return '';
-			return POST_OPTIONS.indexOf(v) >= 0 ? v : String(FIXED.post || '');
-		} catch (error) { return String(FIXED.post || ''); }
+		var raw = lsGet(HOME_POST_KEY, null);
+		if (raw === null || raw === undefined) return String(FIXED.post || '');
+		var v = String(raw).trim();
+		if (v === '') return '';
+		return POST_OPTIONS.indexOf(v) >= 0 ? v : String(FIXED.post || '');
 	}
 
 	function saveHomePost(val) {
 		var v = String(val == null ? '' : val).trim();
 		if (v !== '' && POST_OPTIONS.indexOf(v) < 0) v = String(FIXED.post || '');
-		try { window.localStorage.setItem(HOME_POST_KEY, v); } catch (error) { /* ignore */ }
+		lsSet(HOME_POST_KEY, v);
 		return v;
-	}
-
-	function readCookie(name) {
-		try {
-			var raw = String(document.cookie || '');
-			if (!raw) return '';
-			var parts = raw.split(';');
-			for (var i = 0; i < parts.length; i += 1) {
-				var pair = parts[i].trim();
-				if (pair.indexOf(name + '=') === 0) return pair.slice(name.length + 1);
-			}
-		} catch (error) { /* ignore */ }
-		return '';
-	}
-
-	function currentUserName() {
-		var raw = readCookie('cook_user_name') || readCookie('cook_user_username') || '';
-		if (!raw) return '';
-		try { return decodeURIComponent(raw.replace(/\+/g, ' ')); } catch (error) { return raw; }
 	}
 
 	/** 在 `/XianxiaZp/Yaoyue/List` 页面内被动监听网站自身发出的 ListData 请求，记录其真实参数与表单结构。 */
 	function installListSniffer() {
-		var path = '';
-		try {
-			var loc = (window && window.location) || (typeof location !== 'undefined' ? location : null);
-			path = String(loc && loc.pathname || '');
-		} catch (error) { path = ''; }
+		var path = currentPath();
 		if (path.indexOf('Yaoyue/List') < 0) return;
 		runInPage('(function(){'
 			+ 'if(window.__dshWxSniffed)return;window.__dshWxSniffed=true;'
@@ -3515,10 +3540,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function readSniffedMeta() {
-		try {
-			var raw = window.localStorage.getItem(LIST_META_KEY);
-			return raw ? JSON.parse(raw) : {};
-		} catch (error) { return {}; }
+		return lsJson(LIST_META_KEY, {});
 	}
 
 	var cachedHtmlMeta = null;
@@ -3578,10 +3600,6 @@ function formatNumberCopyText(row, mode) {
 				}
 			}
 
-			if (!merged.attachFilterSql) {
-				var sn = readCookie('cook_user_user_sn');
-				if (sn) merged.attachFilterSql = "wx_user_sn = '" + sn + "'";
-			}
 			return merged;
 		};
 
@@ -3625,47 +3643,43 @@ function formatNumberCopyText(row, mode) {
 		return queryListPage(meta, spec, 1, 1).then(function (res) { return res.count; });
 	}
 
+	function readCrossCache() {
+		var parsed = lsJson(HOME_CROSS_LOG_CACHE_KEY, null);
+		return parsed && typeof parsed === 'object' ? parsed : {};
+	}
+
+	function writeCrossCache(cache) {
+		lsSet(HOME_CROSS_LOG_CACHE_KEY, JSON.stringify(cache));
+	}
+
 	function readCachedMonthCrossResult(monthStart) {
-		try {
-			var raw = window.localStorage && window.localStorage.getItem(HOME_CROSS_LOG_CACHE_KEY);
-			var parsed = raw ? JSON.parse(raw) : null;
-			var entry = parsed && parsed['month_scanned:' + monthStart];
-			if (entry && typeof entry.count === 'number') {
-				return {
-					count: entry.count,
-					ids: Array.isArray(entry.ids) ? entry.ids : [],
-					names: Array.isArray(entry.names) ? entry.names : [],
-				};
-			}
-		} catch (e) { /* ignore */ }
+		var parsed = readCrossCache();
+		var entry = parsed['month_scanned:' + monthStart];
+		if (entry && typeof entry.count === 'number') {
+			return {
+				count: entry.count,
+				ids: Array.isArray(entry.ids) ? entry.ids : [],
+				names: Array.isArray(entry.names) ? entry.names : [],
+			};
+		}
 		return null;
 	}
 
 	function saveCachedMonthCrossResult(monthStart, count, ids, names) {
-		try {
-			if (!window.localStorage) return;
-			var raw = window.localStorage.getItem(HOME_CROSS_LOG_CACHE_KEY);
-			var parsed = raw ? JSON.parse(raw) : null;
-			var cache = parsed && typeof parsed === 'object' ? parsed : {};
-			cache['month_scanned:' + monthStart] = {
-				count: Number(count || 0),
-				ids: Array.isArray(ids) ? ids : [],
-				names: Array.isArray(names) ? names : [],
-			};
-			window.localStorage.setItem(HOME_CROSS_LOG_CACHE_KEY, JSON.stringify(cache));
-		} catch (e) { /* ignore */ }
+		var cache = readCrossCache();
+		cache['month_scanned:' + monthStart] = {
+			count: Number(count || 0),
+			ids: Array.isArray(ids) ? ids : [],
+			names: Array.isArray(names) ? names : [],
+		};
+		writeCrossCache(cache);
 	}
 
 	/** 查询单条记录的日志页 + ListData，判断是否属于「上月无效 -> 本月改判入职/流失」（已判定过的写入本地缓存避免重复查）。 */
 	function fetchCrossMonthInvalidToValidCount(ids, monthStart, onProgress) {
 		var list = Array.isArray(ids) ? ids : [];
 		if (!list.length) return Promise.resolve({ count: 0, ids: [] });
-		var cache = {};
-		try {
-			var raw = window.localStorage && window.localStorage.getItem(HOME_CROSS_LOG_CACHE_KEY);
-			var parsed = raw ? JSON.parse(raw) : null;
-			if (parsed && typeof parsed === 'object') cache = parsed;
-		} catch (e) { cache = {}; }
+		var cache = readCrossCache();
 		var cacheDirty = false;
 		var validIds = [];
 		var missing = [];
@@ -3689,7 +3703,7 @@ function formatNumberCopyText(row, mode) {
 						if (keys.length > 200) {
 							for (var ki = 0; ki < keys.length - 200; ki += 1) delete cache[keys[ki]];
 						}
-						if (window.localStorage) window.localStorage.setItem(HOME_CROSS_LOG_CACHE_KEY, JSON.stringify(cache));
+						writeCrossCache(cache);
 					} catch (e) { /* ignore */ }
 				}
 				return Promise.resolve({ count: validIds.length, ids: validIds });
@@ -3748,10 +3762,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function ensureHomeStyles() {
-		if (byId(document, 'dsh-home-styles')) return;
-		var style = document.createElement('style');
-		style.id = 'dsh-home-styles';
-		style.textContent = ''
+		ensureStyle('dsh-home-styles', ''
 			+ '.layadmin-tabsbody-item[data-dsh-home="1"]{overflow-y:auto!important;overflow-x:hidden!important;-webkit-overflow-scrolling:touch}'
 			+ '.dsh-header-home-btn.dsh-active{background:#eaf3ff!important;color:#1677ff!important;box-shadow:inset 0 0 0 1px #cfe4ff}'
 			+ '#dsh-home-root{display:flex;flex-direction:column;padding:18px 20px 16px;background:#f4f6f9;min-height:100%;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937}'
@@ -3846,9 +3857,18 @@ function formatNumberCopyText(row, mode) {
 			+ '#dsh-home-root .dsh-chart-dot.effect{fill:#1d4ed8;stroke:none}'
 			+ '#dsh-home-root .dsh-chart-line.daily{stroke:#3b82f6}'
 			+ '#dsh-home-root .dsh-chart-dot.daily{fill:#3b82f6;stroke:none}'
-			+ '#dsh-home-root .dsh-chart-ref{stroke:#94a3b8;stroke-width:1.5;stroke-dasharray:6 5;opacity:.8}';
-		var host = document.head || document.body || document.documentElement;
-		if (host) host.appendChild(style);
+			+ '#dsh-home-root .dsh-chart-ref{stroke:#94a3b8;stroke-width:1.5;stroke-dasharray:6 5;opacity:.8}');
+	}
+
+	var activeMonthPop = null;
+	var activeMonthControl = null;
+	var monthPopDocHooked = false;
+
+	function resetLoadingFlags() {
+		dashState.loading = false;
+		dashState.totalLoading = false;
+		dashState.monthLoading = false;
+		dashState.dayLoading = false;
 	}
 
 	var dashState = {
@@ -4040,6 +4060,55 @@ function formatNumberCopyText(row, mode) {
 		drawDashboardChart();
 	}
 
+	var MONTH_FIELDS = [
+		['monthTrained', 'raw'],
+		['monthLost', 'raw'],
+		['monthTrainTrained', 'raw'],
+		['monthTrainLost', 'raw'],
+		['monthWaitTrain', 'raw'],
+		['monthCancelTrain', 'raw'],
+		['monthReject', 'raw'],
+		['monthCrossValid', 'raw'],
+		['monthCrossNames', 'arr'],
+		['monthFastValid', 'raw'],
+		['monthValidSource', 'str'],
+		['monthInvalidAttend', 'raw'],
+		['monthArrived', 'raw'],
+		['monthDaily', 'obj'],
+		['monthCommunityRows', 'arr'],
+		['monthTruncatedNote', 'str'],
+	];
+
+	function pickMonthFieldVal(src, key, norm) {
+		var v = src ? src[key] : undefined;
+		if (norm === 'arr') return Array.isArray(v) ? v : [];
+		if (norm === 'str') return v || '';
+		if (norm === 'obj') return v || {};
+		return v;
+	}
+
+	function copyMonthFields(src, dst) {
+		for (var i = 0; i < MONTH_FIELDS.length; i += 1) {
+			var f = MONTH_FIELDS[i];
+			dst[f[0]] = pickMonthFieldVal(src, f[0], f[1]);
+		}
+		return dst;
+	}
+
+	function applyMonthSummary(sum) {
+		var c = dashState.counts;
+		c.monthTrained = sum.monthTrained;
+		c.monthLost = sum.monthLost;
+		c.monthWaitTrain = sum.monthWaitTrain;
+		c.monthCancelTrain = sum.monthCancelTrain;
+		c.monthReject = sum.monthReject;
+		c.monthInvalidAttend = sum.monthInvalidAttend;
+		c.monthArrived = sum.monthArrived;
+		c.monthDaily = sum.monthDaily;
+		c.monthChartYm = dashState.month;
+		c.monthValidSource = 'detail';
+	}
+
 	function nowHms() {
 		var d = new Date();
 		return isoOf(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
@@ -4049,11 +4118,7 @@ function formatNumberCopyText(row, mode) {
 		try {
 			if (!window.localStorage || typeof window.localStorage.setItem !== 'function') return;
 			var user = currentUserName();
-			var store = null;
-			try {
-				var oldRaw = window.localStorage.getItem(HOME_CACHE_KEY);
-				store = oldRaw ? JSON.parse(oldRaw) : null;
-			} catch (e) { store = null; }
+			var store = lsJson(HOME_CACHE_KEY, null);
 			if (!store || (store.schema !== HOME_CACHE_SCHEMA && store.v !== VERSION) || (store.user || '') !== user) {
 				store = { schema: HOME_CACHE_SCHEMA, v: VERSION, user: user, months: {}, days: {} };
 			} else {
@@ -4076,24 +4141,7 @@ function formatNumberCopyText(row, mode) {
 				};
 			}
 			if (c.monthChartYm === dashState.month && c.monthArrived != null) {
-				store.months[dashState.month] = {
-					monthTrained: c.monthTrained,
-					monthLost: c.monthLost,
-					monthTrainTrained: c.monthTrainTrained,
-					monthTrainLost: c.monthTrainLost,
-					monthWaitTrain: c.monthWaitTrain,
-					monthCancelTrain: c.monthCancelTrain,
-					monthReject: c.monthReject,
-					monthCrossValid: c.monthCrossValid,
-					monthCrossNames: Array.isArray(c.monthCrossNames) ? c.monthCrossNames : [],
-					monthFastValid: c.monthFastValid,
-					monthValidSource: c.monthValidSource || '',
-					monthInvalidAttend: c.monthInvalidAttend,
-					monthArrived: c.monthArrived,
-					monthDaily: c.monthDaily || {},
-					monthCommunityRows: Array.isArray(c.monthCommunityRows) ? c.monthCommunityRows : [],
-					monthTruncatedNote: c.monthTruncatedNote || '',
-				};
+				store.months[dashState.month] = copyMonthFields(c, {});
 			}
 			if (c.dayInterviewed != null) {
 				store.days[dashState.day] = {
@@ -4109,17 +4157,14 @@ function formatNumberCopyText(row, mode) {
 					delete store.days[dayKeys.shift()];
 				}
 			}
-			window.localStorage.setItem(HOME_CACHE_KEY, JSON.stringify(store));
+			lsSet(HOME_CACHE_KEY, JSON.stringify(store));
 		} catch (error) { /* ignore */ }
 	}
 
 	function loadHomeCache() {
+		var data = lsJson(HOME_CACHE_KEY, null);
+		if (!data || (data.schema !== HOME_CACHE_SCHEMA && data.v !== VERSION) || (data.user || '') !== currentUserName()) return false;
 		try {
-			if (!window.localStorage || typeof window.localStorage.getItem !== 'function') return false;
-			var raw = window.localStorage.getItem(HOME_CACHE_KEY);
-			if (!raw) return false;
-			var data = JSON.parse(raw);
-			if (!data || (data.schema !== HOME_CACHE_SCHEMA && data.v !== VERSION) || (data.user || '') !== currentUserName()) return false;
 			var next = {};
 			var hasAny = false;
 			if (data.total) {
@@ -4133,23 +4178,8 @@ function formatNumberCopyText(row, mode) {
 			}
 			var mEntry = data.months && data.months[dashState.month];
 			if (mEntry) {
-				next.monthTrained = mEntry.monthTrained;
-				next.monthLost = mEntry.monthLost;
-				next.monthTrainTrained = mEntry.monthTrainTrained;
-				next.monthTrainLost = mEntry.monthTrainLost;
-				next.monthWaitTrain = mEntry.monthWaitTrain;
-				next.monthCancelTrain = mEntry.monthCancelTrain;
-				next.monthReject = mEntry.monthReject;
-				next.monthCrossValid = mEntry.monthCrossValid;
-				next.monthCrossNames = Array.isArray(mEntry.monthCrossNames) ? mEntry.monthCrossNames : [];
-				next.monthFastValid = mEntry.monthFastValid;
-				next.monthValidSource = mEntry.monthValidSource || '';
-				next.monthInvalidAttend = mEntry.monthInvalidAttend;
-				next.monthArrived = mEntry.monthArrived;
-				next.monthDaily = mEntry.monthDaily || {};
-				next.monthCommunityRows = Array.isArray(mEntry.monthCommunityRows) ? mEntry.monthCommunityRows : [];
+				copyMonthFields(mEntry, next);
 				next.monthChartYm = dashState.month;
-				next.monthTruncatedNote = mEntry.monthTruncatedNote || '';
 				hasAny = true;
 			}
 			var dEntry = data.days && data.days[dashState.day];
@@ -4177,20 +4207,188 @@ function formatNumberCopyText(row, mode) {
 			&& typeof dashState.counts.dayInterviewed === 'number') {
 			return { dayValid: dashState.counts.dayValid, dayInterviewed: dashState.counts.dayInterviewed };
 		}
-		try {
-			if (window.localStorage && typeof window.localStorage.getItem === 'function') {
-				var raw = window.localStorage.getItem(HOME_CACHE_KEY);
-				if (raw) {
-					var data = JSON.parse(raw);
-					var entry = data && data.days && data.days[dayIso];
-					if (entry && typeof entry.dayValid === 'number' && typeof entry.dayInterviewed === 'number') {
-						return { dayValid: entry.dayValid, dayInterviewed: entry.dayInterviewed };
+		var data = lsJson(HOME_CACHE_KEY, null);
+		var entry = data && data.days && data.days[dayIso];
+		if (entry && typeof entry.dayValid === 'number' && typeof entry.dayInterviewed === 'number') {
+			return { dayValid: entry.dayValid, dayInterviewed: entry.dayInterviewed };
+		}
+		return null;
+	}
+
+	function buildDashboardTasks(ctx, meta) {
+		var tasks = [];
+		if (ctx.includeTotal) {
+			tasks.push({ key: 'totalTrained', kind: 'count', label: '总计 · 已培训', spec: { status: '已培训' } });
+			tasks.push({ key: 'totalLost', kind: 'count', label: '总计 · 流失', lastTotalTask: true, spec: { status: '流失' } });
+		}
+		if (ctx.includeDayInterviewed) {
+			tasks.push({ key: 'dayInterviewed', kind: 'dayRows', label: '日报 · 已面试', withRows: 'status', lastDayInterviewed: true, spec: { dateFrom: dashState.day, dateTo: dashState.day } });
+		}
+		if (ctx.includeDayWaiting) {
+			tasks.push({ key: 'dayWaiting', kind: 'dayRows', label: '日报 · 等待面试', withRows: 'place', lastDayTask: true, spec: { status: '等待面试', attend: '是' } });
+		}
+		var trainDt = meta.dateTypeTraining || '培训日期';
+		if (ctx.includeMonth) {
+			// 日常刷新全走极速 pageSize=1 通道（到面数 + 面试结果通过/不通过 + 已培训/流失），不再自动扫跨月或拉整月明细；
+			// 跨月无效转入职仅在点「跨月」时检查，且同会话复用；整月明细仅拉「通过 + 不通过」（跳过无效到面，到面数-有效=无效）。
+			var cachedMonthCross = ctx.hasIrFast ? readCachedMonthCrossResult(ctx.mr.start) : null;
+			if (ctx.hasIrFast) {
+				tasks.push({ key: 'monthArrived', kind: 'fastArrived', label: '月报 · 到面数(速查)', spec: { dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+				tasks.push({ key: 'monthPassFast', kind: 'fastPass', label: '月报 · 有效-通过(速查)', spec: { interviewResult: '通过', dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+				tasks.push({ key: 'monthRejectFast', kind: 'fastReject', label: '月报 · 有效-不通过(速查)', spec: { interviewResult: '不通过', dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+				dashState.counts.monthCrossValid = cachedMonthCross ? cachedMonthCross.count : 0;
+				dashState.counts.monthCrossNames = cachedMonthCross ? (cachedMonthCross.names || []) : [];
+				ctx.crossResIds = cachedMonthCross ? (cachedMonthCross.ids || []) : [];
+				dashState.lastCrossResIds = ctx.crossResIds;
+				dashState.lastCrossResNames = dashState.counts.monthCrossNames;
+				tasks.push({ key: 'monthTrainTrained', kind: 'count', label: '月报 · 入职-已培训(速查)', spec: { status: '已培训', dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+				tasks.push({ key: 'monthTrainLost', kind: 'count', label: '月报 · 入职-流失(速查)', lastFastTrain: true, spec: { status: '流失', dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+			} else {
+				tasks.push({ key: 'monthTrainAll', kind: 'trainAll', label: '月报 · 入职(培训日期)', withTrainAll: true, spec: { dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+				tasks.push({ key: 'monthAll', kind: 'monthAll', label: '月报 · 整月到面明细与分社区统计', withMonthAll: true, spec: { dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+			}
+		} else if (ctx.includeMonthCross) {
+			tasks.push({ key: 'monthTrainAll', kind: 'trainAll', label: '月报 · 核对跨月转入职', withTrainAll: true, spec: { dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+		} else if (ctx.includeMonthDetail) {
+			if (!(Array.isArray(dashState.lastTrainRows) && dashState.lastTrainYm === dashState.month)) {
+				tasks.push({ key: 'monthTrainOnly', kind: 'trainOnly', label: '月报 · 入职明细(培训日期)', withTrainOnly: true, spec: { dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+			}
+			tasks.push({ key: 'monthAll', kind: 'monthAll', label: '月报 · 整月明细（有效细分 / 折线图 / 分社区）', withMonthAll: true, spec: { dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
+		}
+		return tasks;
+	}
+
+	var DASH_TASK_HANDLERS = {
+		fastArrived: function (res) {
+			dashState.counts.monthArrived = res;
+		},
+		fastPass: function (res, ctx) {
+			ctx.fastPassCount = res;
+		},
+		fastReject: function (res, ctx) {
+			ctx.fastRejectCount = res;
+			dashState.counts.monthFastValid = (ctx.fastPassCount || 0) + (ctx.fastRejectCount || 0);
+			dashState.counts.monthValidSource = 'fast';
+		},
+		trainOnly: function (res, ctx) {
+			var toSum = summarizeTrainRows(res.rows);
+			dashState.counts.monthTrainTrained = toSum.monthTrainTrained;
+			dashState.counts.monthTrainLost = toSum.monthTrainLost;
+			ctx.trainRows = toSum.trainRows;
+			dashState.lastTrainRows = toSum.trainRows;
+			dashState.lastTrainYm = dashState.month;
+		},
+		trainAll: function (res, ctx) {
+			var tSum = summarizeTrainRows(res.rows);
+			dashState.counts.monthTrainTrained = tSum.monthTrainTrained;
+			dashState.counts.monthTrainLost = tSum.monthTrainLost;
+			ctx.trainRows = tSum.trainRows;
+			dashState.lastTrainRows = tSum.trainRows;
+			dashState.lastTrainYm = dashState.month;
+			dashState.lastCrossCheckedYm = dashState.month;
+			var crossIds = collectCrossMonthCandidateIds(ctx.trainRows, ctx.mr.start);
+			if (!crossIds.length) {
+				dashState.counts.monthCrossValid = 0;
+				dashState.counts.monthCrossNames = [];
+				ctx.crossResIds = [];
+				dashState.lastCrossResIds = [];
+				dashState.lastCrossResNames = [];
+				saveCachedMonthCrossResult(ctx.mr.start, 0, [], []);
+				if (dashState.counts.monthFastValid != null) dashState.monthLoading = false;
+				return;
+			}
+			return fetchCrossMonthInvalidToValidCount(crossIds, ctx.mr.start, function (cur, total) {
+				if (dashState.runId !== ctx.runId) return;
+				dashState.statusText = '核对跨月转入职日志 (' + cur + '/' + total + ')…';
+				paintDashboard();
+			}).then(function (crossRes) {
+				if (dashState.runId !== ctx.runId) return;
+				dashState.counts.monthCrossValid = crossRes.count;
+				ctx.crossResIds = crossRes.ids || [];
+				var crossNames = extractCrossMonthNames(ctx.trainRows, ctx.crossResIds);
+				dashState.counts.monthCrossNames = crossNames;
+				dashState.lastCrossResIds = ctx.crossResIds;
+				dashState.lastCrossResNames = crossNames;
+				saveCachedMonthCrossResult(ctx.mr.start, crossRes.count, ctx.crossResIds, crossNames);
+				if (dashState.counts.monthFastValid != null) dashState.monthLoading = false;
+			});
+		},
+		monthAll: function (res, ctx) {
+			ctx.monthAllRows = res.rows;
+			dashState.monthAllRows = res.rows;
+			dashState.monthAllYm = dashState.month;
+			dashState.monthAllTruncated = Boolean(res.truncated);
+			applyMonthSummary(summarizeMonthRows(res.rows, res.count, dashState.month));
+			dashState.counts.monthTruncatedNote = res.truncated ? ('超过翻页上限，当前统计前 ' + res.rows.length + ' 条') : '';
+			dashState.monthLoading = false;
+		},
+		dayRows: function (res, ctx, t) {
+			dashState.counts[t.key] = res.count;
+			if (t.withRows === 'place') {
+				var pText = groupBreakdown(res.rows, shortPlaceName);
+				dashState.counts.dayWaitingBreakdown = pText + (res.truncated && pText ? '（前' + res.rows.length + '条）' : '');
+			} else if (t.withRows === 'status') {
+				var sText = groupBreakdown(res.rows, function (r) { return String(r && r.status_text || '').trim() || '未知状态'; });
+				dashState.counts.dayInterviewedBreakdown = sText + (res.truncated && sText ? '（前' + res.rows.length + '条）' : '');
+				var dSum = summarizeDayRows(res.rows);
+				dashState.counts.dayValid = dSum.dayValid;
+				dashState.counts.dayInvalid = dSum.dayInvalid;
+				dashState.counts.dayValidBreakdown = dSum.dayValidBreakdown;
+				dashState.dayLoadedIso = dashState.day;
+				if (String(dashState.day || '').slice(0, 7) === dashState.month) {
+					var ddKey = dashState.day.slice(8, 10);
+					if (dashState.counts.monthChartYm === dashState.month) {
+						var nextDaily = Object.assign({}, dashState.counts.monthDaily || {});
+						nextDaily[ddKey] = dSum.dayValid;
+						dashState.counts.monthDaily = nextDaily;
+					}
+				}
+				if (!ctx.includeMonth && String(dashState.day || '').slice(0, 7) === dashState.month) {
+					if (dashState.counts.monthValidSource !== 'fast'
+						&& Array.isArray(dashState.monthAllRows)
+						&& dashState.monthAllRows.length > 0
+						&& dashState.monthAllYm === dashState.month) {
+						var mergedRows = mergeDayRowsIntoMonthRows(dashState.monthAllRows, dashState.day, res.rows);
+						dashState.monthAllRows = mergedRows;
+						var nextArrived = ctx.prevDaySnap && dashState.counts.monthArrived != null
+							? Math.max(0, dashState.counts.monthArrived + (res.count - ctx.prevDaySnap.dayInterviewed))
+							: (dashState.counts.monthArrived != null ? dashState.counts.monthArrived : mergedRows.length);
+						applyMonthSummary(summarizeMonthRows(mergedRows, nextArrived, dashState.month));
+						dashState.counts.monthCommunityRows = summarizeMonthByCommunity(
+							mergedRows,
+							dashState.lastTrainYm === dashState.month ? (dashState.lastTrainRows || []) : [],
+							dashState.lastCrossCheckedYm === dashState.month ? (dashState.lastCrossResIds || []) : []
+						);
+					} else if (ctx.prevDaySnap) {
+						var deltaValid = dSum.dayValid - ctx.prevDaySnap.dayValid;
+						var deltaArrived = res.count - ctx.prevDaySnap.dayInterviewed;
+						if (typeof dashState.counts.monthFastValid === 'number') {
+							dashState.counts.monthFastValid = Math.max(0, dashState.counts.monthFastValid + deltaValid);
+						} else if (deltaValid !== 0) {
+							var cNow = dashState.counts;
+							var detailSum = [cNow.monthTrained, cNow.monthLost, cNow.monthWaitTrain, cNow.monthCancelTrain, cNow.monthReject]
+								.every(function (v) { return typeof v === 'number'; })
+								? (cNow.monthTrained + cNow.monthLost + cNow.monthWaitTrain + cNow.monthCancelTrain + cNow.monthReject)
+								: null;
+							if (detailSum !== null) {
+								dashState.counts.monthFastValid = Math.max(0, detailSum + deltaValid);
+								dashState.counts.monthValidSource = 'fast';
+							}
+						}
+						if (typeof dashState.counts.monthArrived === 'number') {
+							dashState.counts.monthArrived = Math.max(0, dashState.counts.monthArrived + deltaArrived);
+						}
 					}
 				}
 			}
-		} catch (error) { /* ignore */ }
-		return null;
-	}
+			if (t.lastDayTask || (t.lastDayInterviewed && !ctx.includeDayWaiting)) dashState.dayLoading = false;
+		},
+		count: function (res, ctx, t) {
+			dashState.counts[t.key] = res;
+			if (t.lastTotalTask) dashState.totalLoading = false;
+			if (t.lastFastTrain && dashState.counts.monthFastValid != null) dashState.monthLoading = false;
+		},
+	};
 
 	function loadDashboardData(scope, forceMeta) {
 		var runId = dashState.runId + 1;
@@ -4282,70 +4480,37 @@ function formatNumberCopyText(row, mode) {
 			if (dashState.runId !== runId) return;
 			dashState.meta = meta;
 			var mr = monthRange(dashState.month);
-			var tasks = [];
-			if (includeTotal) {
-				tasks.push({ key: 'totalTrained', label: '总计 · 已培训', spec: { status: '已培训' } });
-				tasks.push({ key: 'totalLost', label: '总计 · 流失', lastTotalTask: true, spec: { status: '流失' } });
-			}
-			if (includeDayInterviewed) {
-				tasks.push({ key: 'dayInterviewed', label: '日报 · 已面试', withRows: 'status', lastDayInterviewed: true, spec: { dateFrom: dashState.day, dateTo: dashState.day } });
-			}
-			if (includeDayWaiting) {
-				tasks.push({ key: 'dayWaiting', label: '日报 · 等待面试', withRows: 'place', lastDayTask: true, spec: { status: '等待面试', attend: '是' } });
-			}
-			var trainRows = Array.isArray(dashState.lastTrainRows) && dashState.lastTrainYm === dashState.month && includeMonthDetail
-				? dashState.lastTrainRows
-				: [];
-			var monthAllRows = [];
-			var crossResIds = Array.isArray(dashState.lastCrossResIds) && dashState.lastTrainYm === dashState.month && includeMonthDetail
-				? dashState.lastCrossResIds
-				: [];
-			var fastPassCount = null;
-			var fastRejectCount = null;
 			var hasIrFast = Boolean(
 				meta.interviewResultField
 				&& meta.interviewResultValues
 				&& meta.interviewResultValues['通过'] != null
 				&& meta.interviewResultValues['不通过'] != null
 			);
-			if (includeMonth) {
-				// 日常刷新全走极速 pageSize=1 通道（到面数 + 面试结果通过/不通过 + 已培训/流失），不再自动扫跨月或拉整月明细；
-				// 跨月无效转入职仅在点「跨月」时检查，且同会话复用；整月明细仅拉「通过 + 不通过」（跳过无效到面，到面数-有效=无效）。
-				var trainDt = meta.dateTypeTraining || '培训日期';
-				var cachedMonthCross = hasIrFast ? readCachedMonthCrossResult(mr.start) : null;
-				if (hasIrFast) {
-					tasks.push({ key: 'monthArrived', label: '月报 · 到面数(速查)', isFastArrived: true, spec: { dateFrom: mr.start, dateTo: mr.end } });
-					tasks.push({ key: 'monthPassFast', label: '月报 · 有效-通过(速查)', isFastPass: true, spec: { interviewResult: '通过', dateFrom: mr.start, dateTo: mr.end } });
-					tasks.push({ key: 'monthRejectFast', label: '月报 · 有效-不通过(速查)', isFastReject: true, spec: { interviewResult: '不通过', dateFrom: mr.start, dateTo: mr.end } });
-				}
-				if (hasIrFast) {
-					dashState.counts.monthCrossValid = cachedMonthCross ? cachedMonthCross.count : 0;
-					dashState.counts.monthCrossNames = cachedMonthCross ? (cachedMonthCross.names || []) : [];
-					crossResIds = cachedMonthCross ? (cachedMonthCross.ids || []) : [];
-					dashState.lastCrossResIds = crossResIds;
-					dashState.lastCrossResNames = dashState.counts.monthCrossNames;
-					tasks.push({ key: 'monthTrainTrained', label: '月报 · 入职-已培训(速查)', spec: { status: '已培训', dateType: trainDt, dateFrom: mr.start, dateTo: mr.end } });
-					tasks.push({ key: 'monthTrainLost', label: '月报 · 入职-流失(速查)', lastFastTrain: true, spec: { status: '流失', dateType: trainDt, dateFrom: mr.start, dateTo: mr.end } });
-				} else {
-					tasks.push({ key: 'monthTrainAll', label: '月报 · 入职(培训日期)', withTrainAll: true, spec: { dateType: trainDt, dateFrom: mr.start, dateTo: mr.end } });
-					tasks.push({ key: 'monthAll', label: '月报 · 整月到面明细与分社区统计', withMonthAll: true, spec: { dateFrom: mr.start, dateTo: mr.end } });
-				}
-			} else if (includeMonthCross) {
-				var trainDtCross = meta.dateTypeTraining || '培训日期';
-				tasks.push({ key: 'monthTrainAll', label: '月报 · 核对跨月转入职', withTrainAll: true, spec: { dateType: trainDtCross, dateFrom: mr.start, dateTo: mr.end } });
-			} else if (includeMonthDetail) {
-				if (!(Array.isArray(dashState.lastTrainRows) && dashState.lastTrainYm === dashState.month)) {
-					var trainDt2 = meta.dateTypeTraining || '培训日期';
-					tasks.push({ key: 'monthTrainOnly', label: '月报 · 入职明细(培训日期)', withTrainOnly: true, spec: { dateType: trainDt2, dateFrom: mr.start, dateTo: mr.end } });
-				}
-				tasks.push({ key: 'monthAll', label: '月报 · 整月明细（有效细分 / 折线图 / 分社区）', withMonthAll: true, spec: { dateFrom: mr.start, dateTo: mr.end } });
-			}
+			var ctx = {
+				runId: runId,
+				mr: mr,
+				hasIrFast: hasIrFast,
+				includeTotal: includeTotal,
+				includeMonth: includeMonth,
+				includeMonthDetail: includeMonthDetail,
+				includeMonthCross: includeMonthCross,
+				includeDayInterviewed: includeDayInterviewed,
+				includeDayWaiting: includeDayWaiting,
+				prevDaySnap: prevDaySnap,
+				trainRows: Array.isArray(dashState.lastTrainRows) && dashState.lastTrainYm === dashState.month && includeMonthDetail
+					? dashState.lastTrainRows
+					: [],
+				monthAllRows: [],
+				crossResIds: Array.isArray(dashState.lastCrossResIds) && dashState.lastTrainYm === dashState.month && includeMonthDetail
+					? dashState.lastCrossResIds
+					: [],
+				fastPassCount: null,
+				fastRejectCount: null,
+			};
+			var tasks = buildDashboardTasks(ctx, meta);
 
 			var finishLoad = function () {
-				dashState.loading = false;
-				dashState.totalLoading = false;
-				dashState.monthLoading = false;
-				dashState.dayLoading = false;
+				resetLoadingFlags();
 				dashState.statusText = '就绪';
 				dashState.statusBad = false;
 				dashState.updatedAt = nowHms();
@@ -4358,10 +4523,10 @@ function formatNumberCopyText(row, mode) {
 				if (dashState.runId !== runId) return Promise.resolve();
 				if (idx >= tasks.length) {
 					if (!includeMonth && !includeMonthDetail && !includeMonthCross) return finishLoad();
-					if (monthAllRows.length > 0 || !hasIrFast || includeMonthDetail || (includeMonthCross && Array.isArray(dashState.counts.monthCommunityRows) && dashState.counts.monthCommunityRows.length)) {
-						var srcRowsForComm = monthAllRows.length ? monthAllRows : (dashState.monthAllRows || []);
-						if (srcRowsForComm.length || trainRows.length) {
-							dashState.counts.monthCommunityRows = summarizeMonthByCommunity(srcRowsForComm, trainRows, crossResIds);
+					if (ctx.monthAllRows.length > 0 || !hasIrFast || includeMonthDetail || (includeMonthCross && Array.isArray(dashState.counts.monthCommunityRows) && dashState.counts.monthCommunityRows.length)) {
+						var srcRowsForComm = ctx.monthAllRows.length ? ctx.monthAllRows : (dashState.monthAllRows || []);
+						if (srcRowsForComm.length || ctx.trainRows.length) {
+							dashState.counts.monthCommunityRows = summarizeMonthByCommunity(srcRowsForComm, ctx.trainRows, ctx.crossResIds);
 						}
 					}
 					return finishLoad();
@@ -4369,10 +4534,9 @@ function formatNumberCopyText(row, mode) {
 				var t = tasks[idx];
 				dashState.statusText = '查询中 (' + (idx + 1) + '/' + tasks.length + ')：' + t.label + '…';
 				paintDashboard();
-				var onPageProgress = (t.withMonthAll || t.withValidPart) ? function (accRows, totalCount, pageNo) {
+				var onPageProgress = t.withMonthAll ? function (accRows, totalCount, pageNo) {
 					if (dashState.runId !== runId) return;
-					var partialRows = t.withValidPart === 'fail' ? monthAllRows.concat(accRows) : accRows;
-					var pSum = summarizeMonthRows(partialRows, dashState.counts.monthArrived != null ? dashState.counts.monthArrived : totalCount, dashState.month);
+					var pSum = summarizeMonthRows(accRows, dashState.counts.monthArrived != null ? dashState.counts.monthArrived : totalCount, dashState.month);
 					dashState.counts.monthDaily = pSum.monthDaily;
 					dashState.counts.monthChartYm = dashState.month;
 					dashState.statusText = '拉取' + t.label + '（第 ' + pageNo + ' 页，已取 ' + accRows.length + '/' + totalCount + ' 条）…';
@@ -4382,193 +4546,21 @@ function formatNumberCopyText(row, mode) {
 					? queryListRows(meta, t.spec, 20)
 					: ((t.withTrainAll || t.withTrainOnly)
 						? queryListRows(meta, t.spec, 30)
-						: ((t.withMonthAll || t.withValidPart) ? queryListRows(meta, t.spec, 50, onPageProgress) : queryListCount(meta, t.spec)));
+						: (t.withMonthAll ? queryListRows(meta, t.spec, 50, onPageProgress) : queryListCount(meta, t.spec)));
 				return req.then(function (res) {
 					if (dashState.runId !== runId) return;
-					if (t.isFastArrived) {
-						dashState.counts.monthArrived = res;
+					var handler = DASH_TASK_HANDLERS[t.kind] || DASH_TASK_HANDLERS.count;
+					return Promise.resolve(handler(res, ctx, t)).then(function () {
+						if (dashState.runId !== runId) return;
 						paintDashboard();
-					} else if (t.isFastPass) {
-						fastPassCount = res;
-					} else if (t.isFastReject) {
-						fastRejectCount = res;
-						dashState.counts.monthFastValid = (fastPassCount || 0) + (fastRejectCount || 0);
-						dashState.counts.monthValidSource = 'fast';
-						paintDashboard();
-					} else if (t.withTrainOnly) {
-						var toSum = summarizeTrainRows(res.rows);
-						dashState.counts.monthTrainTrained = toSum.monthTrainTrained;
-						dashState.counts.monthTrainLost = toSum.monthTrainLost;
-						trainRows = toSum.trainRows;
-						dashState.lastTrainRows = toSum.trainRows;
-						dashState.lastTrainYm = dashState.month;
-						paintDashboard();
-					} else if (t.withValidPart) {
-						if (t.withValidPart === 'pass') {
-							monthAllRows = res.rows.slice();
-						} else {
-							for (var vi = 0; vi < res.rows.length; vi += 1) monthAllRows.push(res.rows[vi]);
-						}
-						var vSum = summarizeMonthRows(monthAllRows, dashState.counts.monthArrived != null ? dashState.counts.monthArrived : monthAllRows.length, dashState.month);
-						dashState.counts.monthTrained = vSum.monthTrained;
-						dashState.counts.monthLost = vSum.monthLost;
-						dashState.counts.monthWaitTrain = vSum.monthWaitTrain;
-						dashState.counts.monthCancelTrain = vSum.monthCancelTrain;
-						dashState.counts.monthReject = vSum.monthReject;
-						dashState.counts.monthInvalidAttend = dashState.counts.monthArrived != null
-							? Math.max(0, dashState.counts.monthArrived - (vSum.monthTrained + vSum.monthLost + vSum.monthWaitTrain + vSum.monthCancelTrain + vSum.monthReject + (dashState.counts.monthCrossValid || 0)))
-							: vSum.monthInvalidAttend;
-						dashState.counts.monthDaily = vSum.monthDaily;
-						dashState.counts.monthChartYm = dashState.month;
-						if (t.withValidPart === 'fail') {
-							dashState.monthAllRows = monthAllRows;
-							dashState.monthAllYm = dashState.month;
-							dashState.monthAllTruncated = Boolean(res.truncated);
-							dashState.monthLoading = false;
-						}
-						paintDashboard();
-					} else if (t.withTrainAll) {
-						var tSum = summarizeTrainRows(res.rows);
-						dashState.counts.monthTrainTrained = tSum.monthTrainTrained;
-						dashState.counts.monthTrainLost = tSum.monthTrainLost;
-						trainRows = tSum.trainRows;
-						dashState.lastTrainRows = tSum.trainRows;
-						dashState.lastTrainYm = dashState.month;
-						dashState.lastCrossCheckedYm = dashState.month;
-						var crossIds = collectCrossMonthCandidateIds(trainRows, mr.start);
-						if (!crossIds.length) {
-							dashState.counts.monthCrossValid = 0;
-							dashState.counts.monthCrossNames = [];
-							crossResIds = [];
-							dashState.lastCrossResIds = [];
-							dashState.lastCrossResNames = [];
-							saveCachedMonthCrossResult(mr.start, 0, [], []);
-							if (dashState.counts.monthFastValid != null) dashState.monthLoading = false;
-							paintDashboard();
-							return step(idx + 1);
-						}
-						return fetchCrossMonthInvalidToValidCount(crossIds, mr.start, function (cur, total) {
-							if (dashState.runId !== runId) return;
-							dashState.statusText = '核对跨月转入职日志 (' + cur + '/' + total + ')…';
-							paintDashboard();
-						}).then(function (crossRes) {
-							if (dashState.runId !== runId) return;
-							dashState.counts.monthCrossValid = crossRes.count;
-							crossResIds = crossRes.ids || [];
-							var crossNames = extractCrossMonthNames(trainRows, crossResIds);
-							dashState.counts.monthCrossNames = crossNames;
-							dashState.lastCrossResIds = crossResIds;
-							dashState.lastCrossResNames = crossNames;
-							saveCachedMonthCrossResult(mr.start, crossRes.count, crossResIds, crossNames);
-							if (dashState.counts.monthFastValid != null) dashState.monthLoading = false;
-							paintDashboard();
-							return step(idx + 1);
-						});
-					} else if (t.withMonthAll) {
-						monthAllRows = res.rows;
-						dashState.monthAllRows = res.rows;
-						dashState.monthAllYm = dashState.month;
-						dashState.monthAllTruncated = Boolean(res.truncated);
-						var mSum = summarizeMonthRows(res.rows, res.count, dashState.month);
-						dashState.counts.monthTrained = mSum.monthTrained;
-						dashState.counts.monthLost = mSum.monthLost;
-						dashState.counts.monthWaitTrain = mSum.monthWaitTrain;
-						dashState.counts.monthCancelTrain = mSum.monthCancelTrain;
-						dashState.counts.monthReject = mSum.monthReject;
-						dashState.counts.monthInvalidAttend = mSum.monthInvalidAttend;
-						dashState.counts.monthArrived = mSum.monthArrived;
-						dashState.counts.monthDaily = mSum.monthDaily;
-						dashState.counts.monthChartYm = dashState.month;
-						dashState.counts.monthValidSource = 'detail';
-						dashState.counts.monthTruncatedNote = res.truncated ? ('超过翻页上限，当前统计前 ' + res.rows.length + ' 条') : '';
-						dashState.monthLoading = false;
-						paintDashboard();
-					} else if (t.withRows) {
-						dashState.counts[t.key] = res.count;
-						if (t.withRows === 'place') {
-							var pText = groupBreakdown(res.rows, shortPlaceName);
-							dashState.counts.dayWaitingBreakdown = pText + (res.truncated && pText ? '（前' + res.rows.length + '条）' : '');
-						} else if (t.withRows === 'status') {
-							var sText = groupBreakdown(res.rows, function (r) { return String(r && r.status_text || '').trim() || '未知状态'; });
-							dashState.counts.dayInterviewedBreakdown = sText + (res.truncated && sText ? '（前' + res.rows.length + '条）' : '');
-							var dSum = summarizeDayRows(res.rows);
-							dashState.counts.dayValid = dSum.dayValid;
-							dashState.counts.dayInvalid = dSum.dayInvalid;
-							dashState.counts.dayValidBreakdown = dSum.dayValidBreakdown;
-							dashState.dayLoadedIso = dashState.day;
-							if (String(dashState.day || '').slice(0, 7) === dashState.month) {
-								var ddKey = dashState.day.slice(8, 10);
-								if (dashState.counts.monthChartYm === dashState.month) {
-									var nextDaily = Object.assign({}, dashState.counts.monthDaily || {});
-									nextDaily[ddKey] = dSum.dayValid;
-									dashState.counts.monthDaily = nextDaily;
-								}
-							}
-							if (!includeMonth && String(dashState.day || '').slice(0, 7) === dashState.month) {
-								if (dashState.counts.monthValidSource !== 'fast'
-									&& Array.isArray(dashState.monthAllRows)
-									&& dashState.monthAllRows.length > 0
-									&& dashState.monthAllYm === dashState.month) {
-									var mergedRows = mergeDayRowsIntoMonthRows(dashState.monthAllRows, dashState.day, res.rows);
-									dashState.monthAllRows = mergedRows;
-									var nextArrived = prevDaySnap && dashState.counts.monthArrived != null
-										? Math.max(0, dashState.counts.monthArrived + (res.count - prevDaySnap.dayInterviewed))
-										: (dashState.counts.monthArrived != null ? dashState.counts.monthArrived : mergedRows.length);
-									var mInjSum = summarizeMonthRows(mergedRows, nextArrived, dashState.month);
-									dashState.counts.monthTrained = mInjSum.monthTrained;
-									dashState.counts.monthLost = mInjSum.monthLost;
-									dashState.counts.monthWaitTrain = mInjSum.monthWaitTrain;
-									dashState.counts.monthCancelTrain = mInjSum.monthCancelTrain;
-									dashState.counts.monthReject = mInjSum.monthReject;
-									dashState.counts.monthInvalidAttend = mInjSum.monthInvalidAttend;
-									dashState.counts.monthArrived = mInjSum.monthArrived;
-									dashState.counts.monthDaily = mInjSum.monthDaily;
-									dashState.counts.monthChartYm = dashState.month;
-									dashState.counts.monthValidSource = 'detail';
-									dashState.counts.monthCommunityRows = summarizeMonthByCommunity(
-										mergedRows,
-										dashState.lastTrainYm === dashState.month ? (dashState.lastTrainRows || []) : [],
-										dashState.lastCrossCheckedYm === dashState.month ? (dashState.lastCrossResIds || []) : []
-									);
-								} else if (prevDaySnap) {
-									var deltaValid = dSum.dayValid - prevDaySnap.dayValid;
-									var deltaArrived = res.count - prevDaySnap.dayInterviewed;
-									if (typeof dashState.counts.monthFastValid === 'number') {
-										dashState.counts.monthFastValid = Math.max(0, dashState.counts.monthFastValid + deltaValid);
-									} else if (deltaValid !== 0) {
-										var cNow = dashState.counts;
-										var detailSum = [cNow.monthTrained, cNow.monthLost, cNow.monthWaitTrain, cNow.monthCancelTrain, cNow.monthReject]
-											.every(function (v) { return typeof v === 'number'; })
-											? (cNow.monthTrained + cNow.monthLost + cNow.monthWaitTrain + cNow.monthCancelTrain + cNow.monthReject)
-											: null;
-										if (detailSum !== null) {
-											dashState.counts.monthFastValid = Math.max(0, detailSum + deltaValid);
-											dashState.counts.monthValidSource = 'fast';
-										}
-									}
-									if (typeof dashState.counts.monthArrived === 'number') {
-										dashState.counts.monthArrived = Math.max(0, dashState.counts.monthArrived + deltaArrived);
-									}
-								}
-							}
-						}
-						if (t.lastDayTask || (t.lastDayInterviewed && !includeDayWaiting)) dashState.dayLoading = false;
-					} else {
-						dashState.counts[t.key] = res;
-						if (t.lastTotalTask) dashState.totalLoading = false;
-						if (t.lastFastTrain && dashState.counts.monthFastValid != null) dashState.monthLoading = false;
-					}
-					paintDashboard();
-					return step(idx + 1);
+						return step(idx + 1);
+					});
 				});
 			};
 			return step(0);
 		}).catch(function (err) {
 			if (dashState.runId !== runId) return;
-			dashState.loading = false;
-			dashState.totalLoading = false;
-			dashState.monthLoading = false;
-			dashState.dayLoading = false;
+			resetLoadingFlags();
 			dashState.statusText = '查询失败：' + (err && err.message ? err.message : String(err));
 			dashState.statusBad = true;
 			paintDashboard();
@@ -4576,20 +4568,17 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function readHomeChartLabels() {
-		try {
-			return !!(window.localStorage && window.localStorage.getItem(HOME_CHART_LABELS_KEY) === '1');
-		} catch (error) { return false; }
+		return lsGet(HOME_CHART_LABELS_KEY, null) === '1';
 	}
 
 	function saveHomeChartLabels(show) {
-		try {
-			if (window.localStorage) window.localStorage.setItem(HOME_CHART_LABELS_KEY, show ? '1' : '0');
-		} catch (error) { /* ignore */ }
+		lsSet(HOME_CHART_LABELS_KEY, show ? '1' : '0');
 		return !!show;
 	}
 
 	function renderDashboard(pane, opts) {
 		if (!pane) return;
+		stopChartReplay();
 		var splitList = Boolean(opts && opts.splitList);
 		ensureHomeStyles();
 		dashState.showChartLabels = readHomeChartLabels();
@@ -4864,12 +4853,7 @@ function formatNumberCopyText(row, mode) {
 		});
 
 		var applyGoal = function () {
-			var n = Number(goalInput.value);
-			if (!Number.isFinite(n) || n <= 0) {
-				dashState.goal = 60;
-			} else {
-				dashState.goal = saveHomeGoal(n);
-			}
+			dashState.goal = saveHomeGoal(goalInput.value);
 			drawDashboardChart();
 		};
 		goalInput.addEventListener('input', applyGoal);
@@ -4957,12 +4941,17 @@ function formatNumberCopyText(row, mode) {
 			};
 			monthBtn.addEventListener('click', toggleMonthPop);
 			monthInput.addEventListener('click', toggleMonthPop);
-			document.addEventListener('click', function (e) {
-				if (monthPop.style.display === 'none') return;
-				var tgt = e && e.target;
-				if (tgt && monthControl.contains && monthControl.contains(tgt)) return;
-				monthPop.style.display = 'none';
-			});
+			activeMonthPop = monthPop;
+			activeMonthControl = monthControl;
+			if (!monthPopDocHooked) {
+				monthPopDocHooked = true;
+				document.addEventListener('click', function (e) {
+					if (!activeMonthPop || activeMonthPop.style.display === 'none') return;
+					var tgt = e && e.target;
+					if (tgt && activeMonthControl && activeMonthControl.contains && activeMonthControl.contains(tgt)) return;
+					activeMonthPop.style.display = 'none';
+				});
+			}
 		}
 
 		var setDay = function (iso) {
@@ -5073,19 +5062,24 @@ function formatNumberCopyText(row, mode) {
 		// 顶栏已挂载独立小房子按钮后，隐藏页签条上的原始小房子页签（保留 DOM 占位以维持索引对齐与首个可见页签可关闭）
 		hideElementImportant(nativeLi);
 		syncHeaderHomeBtn(nativeLi);
-		if (header && !header.__dshHomeBtnSync) {
-			header.__dshHomeBtnSync = true;
-			header.addEventListener('click', function () {
-				window.setTimeout(function () { syncHeaderHomeBtn(nativeLi); }, 20);
-			});
-			if (typeof MutationObserver === 'function') {
-				try {
-					var obs = new MutationObserver(function () { syncHeaderHomeBtn(nativeLi); });
-					obs.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-				} catch (error) { /* ignore */ }
+		if (header) {
+			header.__dshHomeNativeLi = nativeLi;
+			var obsOk = setupHeaderObserver(header);
+			if (!obsOk && !header.__dshHomeBtnSync) {
+				header.__dshHomeBtnSync = true;
+				header.addEventListener('click', function () {
+					window.setTimeout(function () { syncHeaderHomeBtn(nativeLi); }, 20);
+				});
 			}
 		}
 		return true;
+	}
+
+	function prepareHomePane(pane) {
+		if (!pane) return;
+		pane.setAttribute('data-dsh-home', '1');
+		if (pane.style) { pane.style.overflowY = 'auto'; pane.style.overflowX = 'hidden'; }
+		renderDashboard(pane, { splitList: true });
 	}
 
 	function bindNativeHomeTab(header) {
@@ -5116,9 +5110,7 @@ function formatNumberCopyText(row, mode) {
 				var idx = curLis.indexOf(nativeLi);
 				var curItems = bodyItemsOf(appBody);
 				if (idx >= 0 && curItems[idx]) {
-					curItems[idx].setAttribute('data-dsh-home', '1');
-					if (curItems[idx].style) { curItems[idx].style.overflowY = 'auto'; curItems[idx].style.overflowX = 'hidden'; }
-					renderDashboard(curItems[idx], { splitList: true });
+					prepareHomePane(curItems[idx]);
 				}
 			}
 			ensureHomeDataLoaded();
@@ -5132,9 +5124,7 @@ function formatNumberCopyText(row, mode) {
 		var items = bodyItemsOf(appBody);
 		var pane = nativeIdx >= 0 ? items[nativeIdx] : null;
 		if (pane) {
-			pane.setAttribute('data-dsh-home', '1');
-			if (pane.style) { pane.style.overflowY = 'auto'; pane.style.overflowX = 'hidden'; }
-			renderDashboard(pane, { splitList: true });
+			prepareHomePane(pane);
 			if (String(nativeLi.className || '').indexOf('layui-this') >= 0) {
 				ensureHomeDataLoaded();
 				syncHeaderHomeBtn(nativeLi);
@@ -5218,7 +5208,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	/* ==================================================================
-	 * 多选到场 / 撤销到场（直接复用行标蓝 list-row-selected，选中多行后点任一行「到场/撤销到场」即可批量提交）
+	 * 09 batch —— 对外提供：setupMultiSelectHooks（多选到场 / 撤销到场）
 	 * ================================================================== */
 
 	var multiState = {
@@ -5498,12 +5488,12 @@ function formatNumberCopyText(row, mode) {
 	function runBatchAttend(targets, actionText) {
 		multiState.running = true;
 		var cacheRows = readTableCacheRows();
+		var directReqs = [];
 		var hasFallback = false;
 		for (var t = 0; t < targets.length; t += 1) {
-			if (!directActionRequest(targets[t], cacheRows)) {
-				hasFallback = true;
-				break;
-			}
+			var req0 = directActionRequest(targets[t], cacheRows);
+			directReqs.push(req0);
+			if (!req0) hasFallback = true;
 		}
 		if (hasFallback) {
 			installBatchInterceptor();
@@ -5533,7 +5523,7 @@ function formatNumberCopyText(row, mode) {
 				return Promise.resolve();
 			}
 			toast('正在批量「' + actionText + '」(' + (idx + 1) + '/' + targets.length + ')…');
-			var directReq = directActionRequest(targets[idx], cacheRows);
+			var directReq = directReqs[idx];
 			var reqPromise;
 			if (directReq) {
 				reqPromise = Promise.resolve(directReq);
@@ -5648,8 +5638,9 @@ function formatNumberCopyText(row, mode) {
 	function diag() {
 		var lines = [];
 		lines.push('[邀约助手] v' + VERSION + '（二合一）');
-		lines.push('页签条：' + (tabStrip() ? '有' : '没有') + '　页签数：' + tabCount()
-			+ '　「＋」：' + (tabStrip() && tabStrip().querySelector('.dsh-dup-tab') ? '已挂上' : '没挂上')
+		var strip = tabStrip();
+		lines.push('页签条：' + (strip ? '有' : '没有') + '　页签数：' + tabCount()
+			+ '　「＋」：' + (strip && strip.querySelector('.dsh-dup-tab') ? '已挂上' : '没挂上')
 			+ '　「仪表盘」：' + (byId(document, 'dsh-home-root') ? '已挂载' : (byId(document, 'dsh-wx-home-pill') ? '按钮入口' : '未见')));
 		var w = pageWindow();
 		lines.push('沙箱隔离：' + (w && w.layui ? '否（直连页面）' : '是/未见 layui（靠 runInDoc 桥接）')
@@ -5667,17 +5658,15 @@ function formatNumberCopyText(row, mode) {
 		return text;
 	}
 
-	/* ---------------------------------------------------------------- 接线与启动 */
+	/* ==================================================================
+	 * 10 boot —— 对外提供：diag(__dshWxDiag) · mountUiSafe · 快捷键 · message
+	 * ================================================================== */
 
 	function mountUiSafe() {
 		try {
 			var mounted = mountTabs();
 			if (!mounted) {
-				var path = '';
-				try {
-					var loc = (window && window.location) || (typeof location !== 'undefined' ? location : null);
-					path = String(loc && loc.pathname || '');
-				} catch (e) { path = ''; }
+				var path = currentPath();
 				if (path.indexOf('Yaoyue/List') < 0) return path !== '/Home/Main';
 				mountStandalonePill();
 				var standalone = isTopFrame() && !tabStrip();
@@ -5760,6 +5749,8 @@ function formatNumberCopyText(row, mode) {
 	window.addEventListener('hashchange', begin);
 	window.addEventListener('focus', begin);
 	window.addEventListener('message', function (event) {
+		var curOrigin = typeof location !== 'undefined' && location && location.origin ? location.origin : '';
+		if (curOrigin && (!event || event.origin !== curOrigin)) return;
 		var raw = event && event.data;
 		if (typeof raw === 'string' && raw.indexOf('__dsh_wx_msg__:') === 0) {
 			try {
