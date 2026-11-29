@@ -4085,9 +4085,9 @@ function formatNumberCopyText(row, mode) {
 				: ('已培训 ' + s.monthTrained + ' + 流失 ' + s.monthLost + ' + 等待培训 ' + s.monthWaitTrain + ' + 取消培训 ' + s.monthCancelTrain + ' + 面试拒绝 ' + s.monthReject
 					+ (s.monthCrossValid && s.monthCrossValid > 0 ? (' + 跨月改有效 ' + s.monthCrossValid + crossNameSuffix) : ''))));
 		setText('dsh-hm-month-arrived', dashState.monthLoading && s.monthArrived === null ? '…' : fmtVal(s.monthArrived));
-		var mInvalidDisplay = s.monthInvalidAttend !== null
-			? s.monthInvalidAttend
-			: (s.monthArrived !== null && s.monthValid !== null ? Math.max(0, s.monthArrived - s.monthValid) : null);
+		var mInvalidDisplay = (s.monthArrived !== null && s.monthValid !== null)
+			? Math.max(0, s.monthArrived - s.monthValid)
+			: s.monthInvalidAttend;
 		setText('dsh-hm-month-arrived-sub', (s.monthValid !== null && mInvalidDisplay !== null)
 			? ('有效 ' + s.monthValid + ' + 无效 ' + mInvalidDisplay)
 			: '有效 + 无效');
@@ -4496,6 +4496,7 @@ function formatNumberCopyText(row, mode) {
 				dashState.counts.monthCrossValid = null;
 				dashState.counts.monthCrossNames = [];
 				dashState.counts.monthCrossDates = {};
+				dashState.counts.monthInvalidAttend = null;
 				dashState.counts.monthArrived = null;
 			}
 			if (includeMonthDetail || dashState.counts.monthChartYm !== dashState.month) {
