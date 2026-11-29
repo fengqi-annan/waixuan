@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      2.9.6
+// @version      2.9.7
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值并按空档挑好预约时间；支持工作台 #dsh-fill= 推送与「贴」/ Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v2.9.6 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v2.9.7 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项、带出上次基地/社区，并挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或点页签条「贴」/ 按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '2.9.6';
+	var VERSION = '2.9.7';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -3431,6 +3431,7 @@ function formatNumberCopyText(row, mode) {
 
 	/** 监听手动打开「新增」；工作台接管时跳过，绝不覆盖工作台数据。 */
 	function waitForForm() {
+		if (!isTopFrame()) return;
 		var p = currentPath();
 		if (p.indexOf('/Auth/Login') >= 0 || p.indexOf('/Interviewer/Log') >= 0) return;
 		var seen = [];
@@ -3501,19 +3502,14 @@ function formatNumberCopyText(row, mode) {
 		return v;
 	}
 
-	/** 在 `/XianxiaZp/Yaoyue/List` 页面内被动监听网站自身发出的 ListData 请求，记录其真实参数与表单结构。 */
-	function installListSniffer() {
-		var path = currentPath();
-		if (path.indexOf('Yaoyue/List') < 0) return;
-		runInPage('(function(){'
-			+ 'if(window.__dshWxSniffed)return;window.__dshWxSniffed=true;'
-			+ 'function saveFormSnapshot(){try{'
-			+ 'var form=document.querySelector("form");if(!form)return;'
-			+ 'var prev={};try{prev=JSON.parse(localStorage.getItem(' + JSON.stringify(LIST_META_KEY) + ')||"{}")||{};}catch(e){}'
-			+ 'prev.formHtml=form.outerHTML;'
-			+ 'localStorage.setItem(' + JSON.stringify(LIST_META_KEY) + ',JSON.stringify(prev));'
-			+ '}catch(e){}}'
+	function installPageNetHook() {
+		return runInPage('(function(){'
+			+ 'if(window.__dshPageNetHooked)return;window.__dshPageNetHooked=true;'
+			+ 'window.__dshBatchMode=Boolean(window.__dshBatchMode);'
+			+ 'window.__dshBatchCaptured=window.__dshBatchCaptured||null;'
+			+ 'window.__dshSniffEnabled=Boolean(window.__dshSniffEnabled);'
 			+ 'function saveFromUrl(u){try{'
+			+ 'if(!window.__dshSniffEnabled)return;'
 			+ 'var s=String(u||"");if(s.indexOf("/Basic/Component/ListData")<0)return;'
 			+ 'var q=s.indexOf("?")>=0?s.slice(s.indexOf("?")+1):"";'
 			+ 'var p={};q.split("&").forEach(function(pair){var i=pair.indexOf("=");if(i>0){p[decodeURIComponent(pair.slice(0,i))]=decodeURIComponent(pair.slice(i+1).replace(/\\+/g," "));}});'
@@ -3528,14 +3524,50 @@ function formatNumberCopyText(row, mode) {
 			+ 'prev.capturedAt=Date.now();'
 			+ 'localStorage.setItem(' + JSON.stringify(LIST_META_KEY) + ',JSON.stringify(prev));'
 			+ '}catch(e){}}'
+			+ 'function emitCap(obj){'
+			+ 'window.__dshBatchCaptured=obj;'
+			+ 'try{var n=document.documentElement||document.body;if(n&&n.setAttribute)n.setAttribute("data-dsh-batch-cap",JSON.stringify(obj));}catch(e){}'
+			+ '}'
+			+ 'if(typeof XMLHttpRequest!=="undefined"&&XMLHttpRequest.prototype){'
+			+ 'var op=XMLHttpRequest.prototype.open,sr=XMLHttpRequest.prototype.setRequestHeader,sd=XMLHttpRequest.prototype.send;'
+			+ 'XMLHttpRequest.prototype.open=function(m,u){this.__dshM=m;this.__dshU=u;this.__dshH={};saveFromUrl(u);return op.apply(this,arguments);};'
+			+ 'XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(this.__dshH)this.__dshH[k]=v;return sr.apply(this,arguments);};'
+			+ 'XMLHttpRequest.prototype.send=function(body){'
+			+ 'if(window.__dshBatchMode&&this.__dshU&&String(this.__dshU).indexOf("ListData")<0){'
+			+ 'emitCap({method:String(this.__dshM||"POST"),url:String(this.__dshU),headers:this.__dshH||{},body:body==null?undefined:String(body)});'
+			+ 'return;}'
+			+ 'return sd.apply(this,arguments);};'
+			+ '}'
+			+ 'if(typeof window.fetch==="function"){'
+			+ 'var origF=window.fetch;'
+			+ 'window.fetch=function(input,init){'
+			+ 'var u=typeof input==="string"?input:(input&&input.url)||"";'
+			+ 'saveFromUrl(u);'
+			+ 'if(window.__dshBatchMode&&u&&u.indexOf("ListData")<0){'
+			+ 'var opt=init||{};'
+			+ 'emitCap({method:String(opt.method||"POST"),url:String(u),headers:opt.headers||{},body:opt.body==null?undefined:String(opt.body)});'
+			+ 'return new Promise(function(){});}'
+			+ 'return origF.apply(this,arguments);};'
+			+ '}'
+			+ '})();');
+	}
+
+	/** 在 `/XianxiaZp/Yaoyue/List` 页面内被动监听网站自身发出的 ListData 请求，记录其真实参数与表单结构。 */
+	function installListSniffer() {
+		var path = currentPath();
+		if (path.indexOf('Yaoyue/List') < 0) return;
+		installPageNetHook();
+		runInPage('(function(){'
+			+ 'if(window.__dshWxSniffed)return;window.__dshWxSniffed=true;'
+			+ 'window.__dshSniffEnabled=true;'
+			+ 'function saveFormSnapshot(){try{'
+			+ 'var form=document.querySelector("form");if(!form)return;'
+			+ 'var prev={};try{prev=JSON.parse(localStorage.getItem(' + JSON.stringify(LIST_META_KEY) + ')||"{}")||{};}catch(e){}'
+			+ 'prev.formHtml=form.outerHTML;'
+			+ 'localStorage.setItem(' + JSON.stringify(LIST_META_KEY) + ',JSON.stringify(prev));'
+			+ '}catch(e){}}'
 			+ 'if(document.readyState==="complete"||document.readyState==="interactive")saveFormSnapshot();'
 			+ 'else document.addEventListener("DOMContentLoaded",saveFormSnapshot);'
-			+ 'if(typeof XMLHttpRequest!=="undefined"&&XMLHttpRequest.prototype){'
-			+ 'var origOpen=XMLHttpRequest.prototype.open;'
-			+ 'XMLHttpRequest.prototype.open=function(m,u){saveFromUrl(u);return origOpen.apply(this,arguments);};}'
-			+ 'if(typeof window.fetch==="function"){'
-			+ 'var origFetch=window.fetch;'
-			+ 'window.fetch=function(input){try{saveFromUrl(typeof input==="string"?input:(input&&input.url));}catch(e){}return origFetch.apply(this,arguments);};}'
 			+ '})();');
 	}
 
@@ -5321,37 +5353,10 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	function installBatchInterceptor() {
+		installPageNetHook();
 		return runInPage('(function(){'
 			+ 'if(window.__dshBatchInstalled)return;window.__dshBatchInstalled=true;'
 			+ 'window.__dshBatchMode=false;window.__dshBatchCaptured=null;'
-			+ 'function emitCap(obj){'
-			+ '  window.__dshBatchCaptured=obj;'
-			+ '  try{var n=document.documentElement||document.body;if(n&&n.setAttribute)n.setAttribute("data-dsh-batch-cap",JSON.stringify(obj));}catch(e){}'
-			+ '}'
-			+ 'if(typeof XMLHttpRequest!=="undefined"&&XMLHttpRequest.prototype){'
-			+ '  var op=XMLHttpRequest.prototype.open,sr=XMLHttpRequest.prototype.setRequestHeader,sd=XMLHttpRequest.prototype.send;'
-			+ '  XMLHttpRequest.prototype.open=function(m,u){this.__dshM=m;this.__dshU=u;this.__dshH={};return op.apply(this,arguments);};'
-			+ '  XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(this.__dshH)this.__dshH[k]=v;return sr.apply(this,arguments);};'
-			+ '  XMLHttpRequest.prototype.send=function(body){'
-			+ '    if(window.__dshBatchMode&&this.__dshU&&String(this.__dshU).indexOf("ListData")<0){'
-			+ '      emitCap({method:String(this.__dshM||"POST"),url:String(this.__dshU),headers:this.__dshH||{},body:body==null?undefined:String(body)});'
-			+ '      return;'
-			+ '    }'
-			+ '    return sd.apply(this,arguments);'
-			+ '  };'
-			+ '}'
-			+ 'if(typeof window.fetch==="function"){'
-			+ '  var origF=window.fetch;'
-			+ '  window.fetch=function(input,init){'
-			+ '    var u=typeof input==="string"?input:(input&&input.url)||"";'
-			+ '    if(window.__dshBatchMode&&u&&u.indexOf("ListData")<0){'
-			+ '      var opt=init||{};'
-			+ '      emitCap({method:String(opt.method||"POST"),url:String(u),headers:opt.headers||{},body:opt.body==null?undefined:String(opt.body)});'
-			+ '      return new Promise(function(){});'
-			+ '    }'
-			+ '    return origF.apply(this,arguments);'
-			+ '  };'
-			+ '}'
 			+ 'var origWinConfirm=window.confirm;'
 			+ 'window.confirm=function(){if(window.__dshBatchMode)return true;return origWinConfirm?origWinConfirm.apply(this,arguments):true;};'
 			+ 'function hookLayer(ly){'
