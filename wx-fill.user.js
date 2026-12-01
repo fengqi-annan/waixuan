@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.0.0
+// @version      3.0.1
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值并按空档挑好预约时间；支持工作台 #dsh-fill= 推送与「贴」/ Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.0.0 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.0.1 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项、带出上次基地/社区，并挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或点页签条「贴」/ 按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.0.0';
+	var VERSION = '3.0.1';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -1242,6 +1242,7 @@ function buildQuickFilterPreset(presetKey, nowDate, opts) {
 	var sep = String(o.rangeSep || ' ~ ');
 	var waitingStatus = String(o.waitingStatus != null && o.waitingStatus !== '' ? o.waitingStatus : '0');
 	var attendYes = String(o.attendYes != null && o.attendYes !== '' ? o.attendYes : '1');
+	var attendNo = String(o.attendNo != null && o.attendNo !== '' ? o.attendNo : '0');
 	var trainedStatus = String(o.trainedStatus != null && o.trainedStatus !== '' ? o.trainedStatus : '4');
 	var pad2 = function (n) { return (n < 10 ? '0' : '') + String(n); };
 	var y = d.getFullYear();
@@ -1267,7 +1268,14 @@ function buildQuickFilterPreset(presetKey, nowDate, opts) {
 		dateRange: '',
 	};
 
-	if (presetKey === 'today_waiting') {
+	if (presetKey === 'candidates') {
+		var d10 = new Date(y, m - 1, day - 9);
+		var start10 = d10.getFullYear() + '-' + pad2(d10.getMonth() + 1) + '-' + pad2(d10.getDate());
+		fields.status = waitingStatus;
+		fields.is_attend = attendNo;
+		fields.dateRange_type = '登记日期';
+		fields.dateRange = start10 + sep + today;
+	} else if (presetKey === 'today_waiting') {
 		fields.status = waitingStatus;
 		fields.is_attend = attendYes;
 	} else if (presetKey === 'today_interviewed') {
@@ -2466,6 +2474,7 @@ function formatNumberCopyText(row, mode) {
 					rangeSep: ' ~ ',
 					waitingStatus: resolveSelectOptionValue(form, 'status', '等待面试', '0'),
 					attendYes: resolveSelectOptionValue(form, 'is_attend', '是', '1'),
+					attendNo: resolveSelectOptionValue(form, 'is_attend', '否', '0'),
 					trainedStatus: resolveSelectOptionValue(form, 'status', '已培训', '4'),
 				});
 				applyListFilterValues(fields, presetKey === 'reset' ? '' : id);
@@ -2473,6 +2482,7 @@ function formatNumberCopyText(row, mode) {
 			return b;
 		};
 
+		left.appendChild(mkPreset('dsh-qf-candidates', '候选人', 'candidates', ''));
 		left.appendChild(mkPreset('dsh-qf-today-waiting', '今日待面', 'today_waiting', ''));
 		left.appendChild(mkPreset('dsh-qf-today-interviewed', '今日已面', 'today_interviewed', ''));
 		left.appendChild(mkPreset('dsh-qf-today-added', '今日入库', 'today_added', ''));
@@ -2570,6 +2580,42 @@ function formatNumberCopyText(row, mode) {
 		toolbar.parentNode.insertBefore(bar, toolbar.nextSibling || null);
 	}
 
+	function findListAddButton() {
+		if (!document || typeof document.querySelector !== 'function') return null;
+		var containers = [
+			document.querySelector('.list-toolbar-right'),
+			document.querySelector('.list-toolbar'),
+		];
+		for (var c = 0; c < containers.length; c += 1) {
+			var box = containers[c];
+			if (!box || typeof box.querySelectorAll !== 'function') continue;
+			var nodes = box.querySelectorAll('a, button');
+			for (var i = 0; i < nodes.length; i += 1) {
+				if (String(nodes[i].textContent || '').trim() === '新增') return nodes[i];
+			}
+		}
+		return null;
+	}
+
+	function triggerListShortcutAction(action) {
+		if (!byId(document, 'search_form_PageList')) return false;
+		if (document.querySelector && document.querySelector('.layui-layer')) return false;
+		if (action === 'search') {
+			if (document.querySelector && document.querySelector('.layui-laydate')) return false;
+			var searchBtn = byId(document, 'search_btn_PageList');
+			if (!searchBtn || isBtnDisabled(searchBtn)) return false;
+			if (typeof searchBtn.click === 'function') searchBtn.click();
+			return true;
+		}
+		if (action === 'add') {
+			var addBtn = findListAddButton();
+			if (!addBtn || isBtnDisabled(addBtn)) return false;
+			if (typeof addBtn.click === 'function') addBtn.click();
+			return true;
+		}
+		return false;
+	}
+
 	function bindSearchEnter() {
 		var form = byId(document, 'search_form_PageList');
 		if (!form || form.__dshEnterBound) return;
@@ -2585,6 +2631,7 @@ function formatNumberCopyText(row, mode) {
 			var searchBtn = byId(document, 'search_btn_PageList');
 			if (!searchBtn || isBtnDisabled(searchBtn)) return;
 			if (event.preventDefault) event.preventDefault();
+			if (event.stopPropagation) event.stopPropagation();
 			var name = String(target.getAttribute ? (target.getAttribute('name') || '') : (target.name || '')).trim();
 			var val = String(target.value == null ? '' : target.value);
 			if (name) {
@@ -5885,6 +5932,41 @@ function formatNumberCopyText(row, mode) {
 		openHomeModal();
 	}
 
+	function findActiveListIframe() {
+		var body = byId(document, 'LAY_app_body');
+		var activePane = body && body.querySelector ? body.querySelector('.layadmin-tabsbody-item.layui-show') : null;
+		if (!activePane || !activePane.querySelector) return null;
+		if (activePane.getAttribute && activePane.getAttribute('data-dsh-home') === '1') {
+			var splitWrap = byId(document, 'dsh-home-split');
+			if (splitWrap && String(splitWrap.className || '').indexOf('is-single') >= 0) return null;
+			var splitIframe = byId(document, 'dsh-home-split-iframe');
+			return splitIframe && splitIframe.getAttribute && splitIframe.getAttribute('src') ? splitIframe : null;
+		}
+		var ifr = activePane.querySelector('iframe');
+		var src = ifr && ifr.getAttribute ? String(ifr.getAttribute('src') || '') : '';
+		return src.indexOf('Yaoyue/List') >= 0 ? ifr : null;
+	}
+
+	function dispatchListShortcut(action) {
+		if (byId(document, 'search_form_PageList')) {
+			return triggerListShortcutAction(action);
+		}
+		if (!tabStrip()) return false;
+		if (document.querySelector && document.querySelector('.layui-layer')) return false;
+		var modal = byId(document, 'dsh-home-modal');
+		if (modal && modal.style && modal.style.display !== 'none') return false;
+		var wxPanel = byId(document, 'dsh-wx-panel');
+		if (wxPanel && wxPanel.style && wxPanel.style.display !== 'none') return false;
+		var ifr = findActiveListIframe();
+		if (!ifr || !ifr.contentWindow || typeof ifr.contentWindow.postMessage !== 'function') return false;
+		try {
+			ifr.contentWindow.postMessage('__dsh_wx_msg__:' + JSON.stringify({ type: 'dsh-wx-list-action', action: action }), '*');
+			return true;
+		} catch (e) {
+			return false;
+		}
+	}
+
 	function bindShortcut() {
 		document.addEventListener('keydown', function (event) {
 			if (!event) return;
@@ -5901,6 +5983,21 @@ function formatNumberCopyText(row, mode) {
 				if (event.preventDefault) event.preventDefault();
 				if (event.stopPropagation) event.stopPropagation();
 				openDashboardByShortcut();
+				return;
+			}
+			if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
+			var isEnter = event.key === 'Enter' || event.keyCode === 13;
+			var isN = event.code === 'KeyN' || String(event.key || '').toLowerCase() === 'n';
+			if (!isEnter && !isN) return;
+			if (isEditableShortcutTarget(event.target) || isEditableShortcutTarget(document.activeElement)) return;
+			if (isEnter) {
+				var tTag = event.target && event.target.tagName ? String(event.target.tagName).toLowerCase() : '';
+				var aTag = document.activeElement && document.activeElement.tagName ? String(document.activeElement.tagName).toLowerCase() : '';
+				if (tTag === 'button' || tTag === 'a' || aTag === 'button' || aTag === 'a') return;
+			}
+			if (dispatchListShortcut(isEnter ? 'search' : 'add')) {
+				if (event.preventDefault) event.preventDefault();
+				if (event.stopPropagation) event.stopPropagation();
 			}
 		});
 	}
@@ -5917,6 +6014,9 @@ function formatNumberCopyText(row, mode) {
 			try {
 				var msg = JSON.parse(raw.slice('__dsh_wx_msg__:'.length));
 				if (msg && msg.type === 'dsh-wx-open-home') openDashboardByShortcut();
+				else if (msg && msg.type === 'dsh-wx-list-action' && (msg.action === 'search' || msg.action === 'add')) {
+					triggerListShortcutAction(msg.action);
+				}
 			} catch (e) { /* ignore */ }
 		}
 	});
