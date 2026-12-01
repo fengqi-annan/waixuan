@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="外宣邀约·填表助手使用说明、安装步骤与 Win10 Edge 权限配置指南。">
+  <meta name="description" content="外宣邀约·填表助手使用说明、快捷键速查、安装步骤与 Win10 Edge 权限配置指南。">
   <meta name="theme-color" content="#0d2b28">
   <title>邀约填表助手使用说明 · 外宣指北</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%230d2f2c'/%3E%3Cpath d='M32 8 42 32 32 56 22 32Z' fill='%23eef6f2'/%3E%3Cpath d='M32 8 42 32 32 28 22 32Z' fill='%23e65f3c'/%3E%3Ccircle cx='32' cy='32' r='4' fill='%232fae9f'/%3E%3C/svg%3E">
@@ -97,7 +97,7 @@
     .brand-name { display: inline-flex; align-items: center; }
     .nav-links { display: flex; align-items: center; gap: 8px; }
     .nav-links a {
-      padding: 9px 16px;
+      padding: 9px 15px;
       border-radius: 999px;
       color: #e8f2ed;
       background: linear-gradient(150deg, #123a34, #0a2723);
@@ -174,16 +174,6 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 12px;
-    }
-    .hero-badge {
-      padding: 4px 12px;
-      border: 1px solid rgba(142, 216, 197, .35);
-      border-radius: 999px;
-      color: var(--mint);
-      background: rgba(142, 216, 197, .1);
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: .04em;
     }
     .hero-desc {
       position: relative;
@@ -267,8 +257,8 @@
       transform: translateY(-1px);
     }
 
-    /* ===== 六大功能目录卡（沿用主页目录美学） ===== */
-    .feature-list {
+    /* ===== 快捷键与高频操作速查（测绘卡片表格） ===== */
+    .ruler-card {
       position: relative;
       z-index: 1;
       overflow: hidden;
@@ -277,8 +267,7 @@
       background: var(--card);
       box-shadow: var(--shadow-md);
     }
-    /* 测绘刻度尺 */
-    .feature-list::before {
+    .ruler-card::before {
       content: "";
       position: absolute;
       z-index: 2;
@@ -292,6 +281,46 @@
       opacity: .4;
       pointer-events: none;
     }
+    .shortcut-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      line-height: 1.65;
+    }
+    .shortcut-table thead th {
+      padding: 20px 20px 13px;
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      color: var(--teal-deep);
+      background: rgba(15, 122, 110, .045);
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .shortcut-table tbody tr {
+      border-top: 1px solid var(--line);
+      transition: background .16s ease;
+    }
+    .shortcut-table tbody tr:first-child { border-top: 0; }
+    .shortcut-table tbody tr:hover { background: rgba(15, 122, 110, .03); }
+    .shortcut-table td {
+      padding: 15px 20px;
+      vertical-align: top;
+      color: var(--muted);
+    }
+    .shortcut-table td:first-child {
+      color: var(--ink);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .shortcut-table td:nth-child(2) {
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .shortcut-table td strong { color: var(--ink); font-weight: 600; }
+
+    /* ===== 五大功能目录卡（沿用主页目录美学） ===== */
     .feature-item {
       display: grid;
       grid-template-columns: 54px minmax(0, 1fr);
@@ -347,13 +376,19 @@
       font-size: 14px;
       line-height: 1.75;
     }
-    .feature-sublist li + li { margin-top: 4px; }
+    .feature-sublist li + li { margin-top: 5px; }
     .feature-sublist strong { color: var(--ink); font-weight: 600; }
+    .feature-nested {
+      margin: 5px 0 0;
+      padding-left: 18px;
+      list-style: circle;
+    }
+    .feature-nested li + li { margin-top: 2px; }
     .chip-row {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
-      margin-top: 10px;
+      margin-top: 12px;
     }
     .kv-chip {
       display: inline-flex;
@@ -562,6 +597,7 @@
       background: var(--card);
       box-shadow: var(--shadow-sm);
     }
+    .faq-card-wide { grid-column: 1 / -1; }
     .faq-card h3 {
       font-size: 17px;
       color: var(--ink);
@@ -601,6 +637,19 @@
 
     @media (max-width: 820px) {
       .info-grid, .faq-grid { grid-template-columns: 1fr; }
+      .faq-card-wide { grid-column: auto; }
+      .shortcut-table thead { display: none; }
+      .shortcut-table, .shortcut-table tbody, .shortcut-table tr, .shortcut-table td { display: block; width: 100%; }
+      .shortcut-table tr { padding: 14px 18px; }
+      .shortcut-table tr:first-child { padding-top: 22px; }
+      .shortcut-table td { padding: 4px 0; white-space: normal !important; }
+      .shortcut-table td::before {
+        content: attr(data-label) "：";
+        font-weight: 700;
+        color: var(--teal-deep);
+        font-size: 12px;
+      }
+      .shortcut-table td:first-child::before { display: none; }
     }
     @media (max-width: 560px) {
       .wrap { width: min(100% - 24px, 1040px); }
@@ -632,6 +681,7 @@
         <span class="brand-name">外宣指北</span>
       </a>
       <div class="nav-links">
+        <a href="#shortcuts">快捷键</a>
         <a href="#features">五大功能</a>
         <a href="#install">三步安装</a>
         <a href="#edge">Edge 必看</a>
@@ -649,13 +699,64 @@
           <h1>外宣邀约 · 填表助手</h1>
         </div>
         <p class="hero-desc">
-          一个<strong>只对外宣网站 <a class="hero-site-link" href="http://wx.qgxkt.doupeixun.cn/" target="_blank" rel="noopener"><code>wx.qgxkt.doupeixun.cn</code> ↗</a> 生效</strong>的油猴脚本，用来省掉每天填邀约与看报表时重复的那几步。它不会替你提交任何东西 —— <strong>「提交」永远是你自己点</strong>。
+          一个<strong>只对外宣网站 <a class="hero-site-link" href="http://wx.qgxkt.doupeixun.cn/" target="_blank" rel="noopener"><code>wx.qgxkt.doupeixun.cn</code> ↗</a> 生效</strong>的油猴脚本，用来省掉每天填邀约与看报表时重复的那几步。它不会替你提交任何东西 —— <strong>提交永远是你自己点</strong>。
         </p>
         <div class="hero-actions">
           <a class="btn-primary" href="https://waixuan.pages.dev/wx-fill.user.js" target="_blank" rel="noopener">安装脚本 ↗</a>
+          <a class="btn-ghost" href="#shortcuts">快捷键</a>
           <a class="btn-ghost" href="#install">三步安装</a>
           <a class="btn-ghost" href="#edge">Win10 Edge 必看</a>
         </div>
+      </div>
+    </section>
+
+    <section class="section wrap" id="shortcuts">
+      <div class="section-head">
+        <p class="section-kicker">SHORTCUTS</p>
+        <h2>快捷键</h2>
+      </div>
+      <div class="ruler-card">
+        <table class="shortcut-table">
+          <thead>
+            <tr>
+              <th>按键 / 操作</th>
+              <th>适用页面</th>
+              <th>作用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="按键 / 操作"><kbd>Enter</kbd></td>
+              <td data-label="适用页面">列表页、分屏主页</td>
+              <td data-label="作用">直接回车就等于点<strong>筛选</strong></td>
+            </tr>
+            <tr>
+              <td data-label="按键 / 操作"><kbd>N</kbd></td>
+              <td data-label="适用页面">列表页、分屏主页</td>
+              <td data-label="作用">按一下弹出<strong>新增</strong>窗口</td>
+            </tr>
+            <tr>
+              <td data-label="按键 / 操作"><kbd>P</kbd></td>
+              <td data-label="适用页面">任意页面</td>
+              <td data-label="作用">一键切回或弹出数据仪表盘</td>
+            </tr>
+            <tr>
+              <td data-label="按键 / 操作"><kbd>Alt + Shift + V</kbd></td>
+              <td data-label="适用页面">任意页面</td>
+              <td data-label="作用">呼出粘贴填表框，按回车直接填入</td>
+            </tr>
+            <tr>
+              <td data-label="按键 / 操作">拖中间把手 / 双击</td>
+              <td data-label="适用页面">分屏主页</td>
+              <td data-label="作用">左右拖调整两边宽度，<strong>双击恢复对半</strong></td>
+            </tr>
+            <tr>
+              <td data-label="按键 / 操作">双击 / 拖拽 / 右键页签</td>
+              <td data-label="适用页面">顶部页签栏</td>
+              <td data-label="作用">双击改名、按住拖调顺序、右键复制新页签</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -664,14 +765,21 @@
         <p class="section-kicker">FEATURES</p>
         <h2>它帮你做五件事</h2>
       </div>
-      <div class="feature-list">
+      <div class="ruler-card">
         <article class="feature-item">
           <span class="feature-number">01</span>
           <div class="feature-body">
-            <h3>邀约列表精简布局、快捷筛选与轻点复制 <span class="subtag">14 列精简 / 快捷筛选 / 回车直筛 / 点单元格复制</span></h3>
+            <h3>邀约列表精简布局、快捷筛选与轻点复制 <span class="subtag">14 列精简 / 快捷筛选 / Enter 筛选 · N 新增 / 点单元格复制</span></h3>
             <ul class="feature-sublist">
-              <li>默认按常用顺序展示 14 个核心列（右上角可切回「全部列」）并自动贴底消除分页栏下方空白；日志弹窗等非列表页面不会误触发列隐藏；</li>
-              <li>顶部提供 <strong>今日待面 / 今日已面 / 今日入库 / 本月入职 / 重置</strong> 快捷筛选胶囊（有标蓝行时点「重置」优先清除行标蓝而不刷新，无标蓝行时重置全部筛选），低频筛选项默认收起；在输入框内按回车可直接筛选；</li>
+              <li>默认按常用顺序展示 14 个核心列，右上角可切回<strong>全部列</strong>，并自动贴底消除分页栏下方空白；日志弹窗等非列表页面不会误触发列隐藏；</li>
+              <li>
+                顶部提供 <strong>候选人 / 今日待面 / 今日已面 / 今日入库 / 本月入职 / 重置</strong> 快捷筛选胶囊：
+                <ul class="feature-nested">
+                  <li><strong>候选人</strong>：是否到场=否 + 状态=等待面试 + 登记日期=近十天；</li>
+                  <li><strong>重置</strong>：有标蓝行时优先清除行标蓝而不刷新，无标蓝行时重置全部筛选；</li>
+                </ul>
+              </li>
+              <li>低频筛选项默认收起；筛选框内或空白处均支持 <kbd>Enter</kbd> 快速筛选，并支持 <kbd>N</kbd> 快速新增；</li>
               <li>轻点微信名、BOSS名称或真实姓名单元格即可复制，点击序号支持切换 <strong>月序号 / 仅序号 / 报序号</strong> 三种复制格式。</li>
             </ul>
           </div>
@@ -680,13 +788,13 @@
         <article class="feature-item">
           <span class="feature-number">02</span>
           <div class="feature-body">
-            <h3>主页分屏数据仪表盘 <span class="subtag">顶栏小房子 / 独立列表页「仪表盘」/ 快捷键 P</span></h3>
+            <h3>主页分屏数据仪表盘 <span class="subtag">顶栏小房子 / 独立列表页仪表盘 / 快捷键 P</span></h3>
             <ul class="feature-sublist">
-              <li>在主界面采用<strong>左 50% 数据仪表盘 + 右 50% 精简邀约列表</strong>分屏布局，标题右侧可随时点 <strong>「取消分屏 / 显示分屏」</strong> 切换（右侧分屏列表仅保留快捷筛选胶囊与序号复制胶囊）；在任意页面按 <kbd>P</kbd> 键也可一键切回或弹出仪表盘；</li>
-              <li><strong>默认只读取本地缓存、不自动联网</strong>，需要最新数据时点右上角 <strong>「刷新全部」</strong>，或单独点 <strong>「刷新日报」/「刷新月报」/「刷新入职」</strong>；</li>
+              <li>在主界面采用<strong>左数据仪表盘 + 右精简邀约列表</strong>分屏布局，中间提供<strong>可拖拽宽度把手</strong>，支持 28%–75% 宽度记忆，<strong>双击把手恢复 50%</strong>，且隐藏了多余的中间滚动条；标题右侧可随时点<strong>取消分屏 / 显示分屏</strong>切换；</li>
+              <li><strong>首次进入仪表盘会自动加载缓存并立即触发极速刷新</strong>，之后也可随时点右上角<strong>刷新全部</strong>，或在<strong>总计</strong>栏右侧单独点<strong>刷新日报 / 刷新月报 / 刷新入职</strong>；</li>
               <li><strong>总计</strong>展示全时段已培训 / 流失 / 总入职；</li>
-              <li><strong>月报</strong>按 <code>培训日期 = 本月</code> 统计入职、按 <code>面试日期 = 本月</code> 统计有效与到面数（自动核对跨月转入职操作日志，将上月无效本月改判入职/流失的记录计入有效），入职与有效卡片右上角展示 <strong>入职率 / 有效率</strong>；<span class="pill-orange">月报旁先点 <strong>「明细」</strong> 生成分社区数据，再点 <strong>「复制」</strong>，自行粘贴到个人表格中以供进一步分析或使用</span>；支持切换月份、选择默认岗位与目标人数；</li>
-              <li><strong>日报</strong>支持今天 / 昨天 / 前天及任意日期即时查询；底部双折线图（累计有效 / 每天有效）支持随时切换 <strong>「显示数字 / 隐藏数字」</strong>（隐藏时同步收起卡片底部灰色小字与公式）。</li>
+              <li><strong>月报</strong>按 <code>培训日期 = 本月</code> 统计入职、按 <code>面试日期 = 本月</code> 统计有效与到面数，入职与有效卡片右上角展示 <strong>入职率 / 有效率</strong>；月报旁提供<strong>跨月</strong>按钮核对跨月转入职记录；<span class="pill-orange">月报旁先点<strong>明细</strong>生成分社区数据，再点<strong>复制</strong>，自行粘贴到个人表格中以供进一步分析或使用</span>；支持切换月份、自选默认岗位与目标人数；</li>
+              <li><strong>日报</strong>支持今天 / 昨天 / 前天快速切换与任意日期即时查询；底部累计有效与每天有效双折线图支持<strong>历史轨迹</strong>逐日动画演示，以及<strong>显示数字 / 隐藏数字</strong>切换。</li>
             </ul>
           </div>
         </article>
@@ -694,9 +802,9 @@
         <article class="feature-item">
           <span class="feature-number">03</span>
           <div class="feature-body">
-            <h3>标蓝多选批量到场 / 撤销到场 <span class="subtag">点选标蓝后点「到场 / 撤销到场」</span></h3>
+            <h3>标蓝多选批量到场 / 撤销到场 <span class="subtag">点选标蓝后点到场 / 撤销到场</span></h3>
             <p>
-              在邀约列表中点击多行使其整行<strong>标蓝</strong>后，直接点击其中任意一行的 <strong>「到场」</strong> 或 <strong>「撤销到场」</strong> 按钮，脚本会自动对所有标蓝条目逐条批量提交并统一刷新列表。
+              在邀约列表中点击多行使其整行<strong>标蓝</strong>后，直接点击其中任意一行的<strong>到场</strong>或<strong>撤销到场</strong>按钮，脚本会自动对所有标蓝条目逐条批量提交并统一刷新列表。
             </p>
           </div>
         </article>
@@ -704,15 +812,15 @@
         <article class="feature-item">
           <span class="feature-number">04</span>
           <div class="feature-body">
-            <h3>打开「新增」自动填好常用项并挑选最近可约时段</h3>
+            <h3>打开<strong>新增</strong>自动填好常用项并挑选最近可约时段</h3>
             <ul class="feature-sublist">
-              <li>打开「新增」时自动填好：登记日期=今天、招聘渠道=外宣BOSS直聘、性别=男；面试岗位可在仪表盘月报「岗位」下拉框自选默认岗位（选「不选择」则保持留空）。</li>
-              <li>选完<strong>基地 + 社区</strong>之后，会自动向网站查询可约时段与已约人数，把「预约面试时间」的日期、时、分都选好 —— 今天还有空就今天，约满自动往后顺延（最多看近 10 天），全满会提示你自己定。上次用过的基地/社区会自动记住。</li>
+              <li>打开<strong>新增</strong>时自动填好：登记日期=今天、招聘渠道=外宣BOSS直聘、性别=男；面试岗位可在仪表盘月报<strong>岗位</strong>下拉框自选默认岗位，选<strong>不选择</strong>则保持留空。</li>
+              <li>选完<strong>基地 + 社区</strong>之后，会自动向网站查询可约时段与已约人数，把<strong>预约面试时间</strong>的日期、时、分都选好 —— 今天还有空就今天，约满自动往后顺延，最多看近 10 天，全满会提示你自己定。上次用过的基地/社区会自动记住。</li>
             </ul>
             <div class="chip-row">
               <span class="kv-chip"><span>登记日期</span><strong>今天</strong></span>
               <span class="kv-chip"><span>招聘渠道</span><strong>外宣BOSS直聘</strong></span>
-              <span class="kv-chip"><span>面试岗位</span><strong>仪表盘「岗位」自选（含留空）</strong></span>
+              <span class="kv-chip"><span>面试岗位</span><strong>仪表盘岗位自选</strong></span>
               <span class="kv-chip"><span>性别</span><strong>男</strong></span>
             </div>
           </div>
@@ -724,9 +832,9 @@
             <h3>页签能多开，还能拖拽换序与重命名</h3>
             <p>网站原生不允许同一个页面开两个页签，装上脚本后：</p>
             <ul class="feature-sublist">
-              <li>顶栏与页签栏已合并精简，页签栏右边有 <strong>「＋」</strong>（已自动隐藏多余的 <code>&lt;&lt;</code> / <code>&gt;</code> 按钮），点一下即可把当前页签<strong>再开一个</strong>，各自独立设置筛选条件；</li>
-              <li>在任意页签上<strong>点右键</strong>也可复制该页签；<strong>按住页签拖拽</strong>可调整顺序，<strong>双击页签标题</strong>可直接重命名；</li>
-              <li>每次打开或刷新主界面时，会自动折叠左侧边栏并默认额外打开一个「邀约列表」页签（焦点仍停留在主页）。</li>
+              <li>顶栏与页签栏已合并精简，页签栏右边有<strong>＋</strong>号，点一下即可把当前页签<strong>再开一个</strong>，各自独立设置筛选条件；</li>
+              <li>在任意页签上<strong>点右键</strong>也可复制该页签；<strong>按住页签拖拽</strong>可调整顺序，<strong>双击页签标题</strong>可直接重命名，按 <kbd>Enter</kbd> 保存或 <kbd>Esc</kbd> 取消；</li>
+              <li>每次打开或刷新主界面时，会自动折叠左侧边栏并默认额外打开一个<strong>邀约列表</strong>页签，焦点仍停留在主页。</li>
             </ul>
           </div>
         </article>
@@ -737,12 +845,12 @@
       <div class="info-grid">
         <article class="panel" id="install">
           <p class="section-kicker">INSTALL</p>
-          <h3>安装（三步）</h3>
+          <h3>三步安装</h3>
           <div class="steps">
             <div class="step">
               <b>01</b>
               <div>
-                <strong>给浏览器装篡改猴（Tampermonkey）</strong>
+                <strong>给浏览器装篡改猴 Tampermonkey</strong>
                 <p>用哪个浏览器就装对应商店里的扩展：</p>
                 <div class="store-links">
                   <a class="store-pill" href="https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd" target="_blank" rel="noopener">Edge</a>
@@ -755,7 +863,7 @@
               <b>02</b>
               <div>
                 <strong>点击安装脚本</strong>
-                <p>点这个链接安装脚本（篡改猴会弹出安装页，点「安装」）：</p>
+                <p>点这个链接安装脚本，篡改猴会弹出安装页，点<strong>安装</strong>即可：</p>
                 <a class="install-pill" href="https://waixuan.pages.dev/wx-fill.user.js" target="_blank" rel="noopener">安装 wx-fill.user.js ↗</a>
               </div>
             </div>
@@ -773,26 +881,26 @@
           <p class="section-kicker">WINDOWS 10 · EDGE</p>
           <h3>Win10 Edge 必看</h3>
           <p class="edge-lead">
-            <strong>完全没反应 / 看不到「＋」和日志时：</strong>Win10 Edge 商店版的篡改猴已升级到 Manifest V3（5.x），如果安装后<strong>页面完全没有「＋」、按 <kbd>F12</kbd> 也没有 <code>[邀约助手]</code> 日志</strong>，按下面两步开启权限即可：
+            <strong>完全没反应、看不到 <strong>＋</strong> 号和日志时：</strong>Win10 Edge 商店版的篡改猴已升级到 Manifest V3，如果安装后页面完全没有<strong>＋</strong>号，按 <kbd>F12</kbd> 也没有 <code>[邀约助手]</code> 日志，按下面步骤开启权限即可：
           </p>
           <div class="dark-steps">
             <div class="dark-step">
               <b>01</b>
               <p>
                 地址栏打开 <code>edge://extensions/</code>
-                <button class="copy-btn" type="button" data-copy="edge://extensions/">复制地址</button>，开启<strong>「开发人员模式」</strong>（页面左下角或右上角开关）。
+                <button class="copy-btn" type="button" data-copy="edge://extensions/">复制地址</button>，在页面左下角或右上角开启<strong>开发人员模式</strong>。
               </p>
             </div>
             <div class="dark-step">
               <b>02</b>
               <p>
-                找到「篡改猴（Tampermonkey）」→ 点<strong>「详细信息」</strong> → 往下拉确认开启<strong>「允许用户脚本」</strong>（Allow user scripts），且站点访问权限包含外宣网站。
+                找到<strong>篡改猴</strong> → 点<strong>详细信息</strong> → 往下拉确认开启<strong>允许用户脚本</strong>，且站点访问权限包含外宣网站。
               </p>
             </div>
             <div class="dark-step">
               <b>03</b>
               <p>
-                回到外宣网站按 <kbd>Ctrl + F5</kbd> 强刷一次页面，按 <kbd>F12</kbd> 控制台出现 <code>[邀约助手] 就绪（...，二合一版）</code> 即生效。
+                回到外宣网站按 <kbd>Ctrl + F5</kbd> 强刷一次页面，按 <kbd>F12</kbd> 控制台出现 <code>[邀约助手] 就绪</code> 字样即生效。
               </p>
             </div>
           </div>
@@ -807,25 +915,29 @@
       </div>
       <div class="faq-grid">
         <article class="faq-card">
-          <h3>页签上没出现「＋」或顶栏小房子？</h3>
-          <p>先按上面的 Win10 Edge 权限检查；确认刷新过页面；再看你盯的是不是网站<strong>最外层</strong>（页签栏只在最外层；列表页本身是嵌在里面的）。</p>
+          <h3>页签上没出现<strong>＋</strong>号或顶栏小房子？</h3>
+          <p>先按上面的 Win10 Edge 权限检查；确认刷新过页面；再看你盯的是不是网站<strong>最外层</strong>，页签栏只在最外层显示，列表页本身嵌在里面。</p>
         </article>
         <article class="faq-card">
-          <h3>火狐（Firefox）或沙箱模式</h3>
-          <p>同样能用。脚本内置跨沙箱与跨 iframe 桥接（<code>runInDoc</code>）、默认页签重试与自定义月份选单，即便读不到页面全局也能正常开页签、选月份、刷新下拉框和剩余人数红字。</p>
+          <h3>按 <code>Enter</code> 或 <code>N</code> 没反应？</h3>
+          <p>确认光标没有停留在输入框/下拉框内，且当前没有打开日历选择器或弹窗；在主页使用时需保持分屏开启状态。</p>
         </article>
         <article class="faq-card">
-          <h3>打开「新增」没自动填？</h3>
+          <h3>火狐浏览器或沙箱模式</h3>
+          <p>同样能用。脚本内置跨沙箱与跨 iframe 桥接、默认页签重试与自定义月份选单，即便读不到页面全局也能正常开页签、选月份、刷新下拉框和剩余人数红字。</p>
+        </article>
+        <article class="faq-card">
+          <h3>打开<strong>新增</strong>没自动填？</h3>
           <p>刷新一次页面再试。还不行就按 <kbd>F12</kbd> 打开控制台，输入 <code>__dshWxDiag()</code> 回车，即可看到诊断信息。</p>
         </article>
-        <article class="faq-card">
+        <article class="faq-card faq-card-wide">
           <h3>不想要了</h3>
           <p>篡改猴面板里把这条脚本删掉即可，网站本身不受影响。</p>
         </article>
       </div>
 
       <div class="privacy-note">
-        这个脚本只对 <code>wx.qgxkt.doupeixun.cn</code> 生效（脚本头里写着 <code>@match</code>），不会读你别的网页；它只调网站自己的接口，不往任何第三方发数据。
+        这个脚本只对 <code>wx.qgxkt.doupeixun.cn</code> 生效，不会读你别的网页；它只调网站自己的接口，不往任何第三方发数据。
       </div>
     </section>
   </main>
