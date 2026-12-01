@@ -1005,18 +1005,36 @@ function summarizeMonthByCommunity(monthAllRows, trainRows, crossValidIds) {
 function formatMonthCommunityTsv(communityRows) {
 	var rows = Array.isArray(communityRows) ? communityRows : [];
 	var lines = ['社区\t职位数\t到面数\t通过\t无效\t有效\t入职'];
+	var sumArrived = 0;
+	var sumPassed = 0;
+	var sumInvalid = 0;
+	var sumValid = 0;
+	var sumJoined = 0;
 	for (var i = 0; i < rows.length; i += 1) {
 		var r = rows[i];
 		if (!r) continue;
+		var arrived = Number(r.arrived || 0);
+		var passed = Number(r.passed || 0);
+		var invalid = Number(r.invalid || 0);
+		var valid = Number(r.valid || 0);
+		var joined = Number(r.joined || 0);
+		sumArrived += arrived;
+		sumPassed += passed;
+		sumInvalid += invalid;
+		sumValid += valid;
+		sumJoined += joined;
 		lines.push([
 			String(r.community || ''),
 			'',
-			Number(r.arrived || 0),
-			Number(r.passed || 0),
-			Number(r.invalid || 0),
-			Number(r.valid || 0),
-			Number(r.joined || 0),
+			arrived,
+			passed,
+			invalid,
+			valid,
+			joined,
 		].join('\t'));
+	}
+	if (lines.length > 1) {
+		lines.push(['总计', '', sumArrived, sumPassed, sumInvalid, sumValid, sumJoined].join('\t'));
 	}
 	return lines.join('\n');
 }
@@ -3485,6 +3503,7 @@ function formatNumberCopyText(row, mode) {
 	var HOME_POST_KEY = 'wx-invite-helper-post';
 	var HOME_CHART_LABELS_KEY = 'wx-invite-helper-home-chart-labels';
 	var HOME_SPLIT_KEY = 'wx-invite-helper-home-split';
+	var HOME_SPLIT_RATIO_KEY = 'wx-invite-helper-home-split-ratio';
 	var HOME_CROSS_LOG_CACHE_KEY = 'wx-invite-helper-cross-log-cache';
 	var POST_OPTIONS = ['运营', '主播', '弹幕回复员', '运营助理', '中控', '管培生', '储备管理', '客服', '助播'];
 	var LIST_PAGE_PATH = '/XianxiaZp/Yaoyue/List';
@@ -3496,6 +3515,20 @@ function formatNumberCopyText(row, mode) {
 	function saveHomeSplit(on) {
 		lsSet(HOME_SPLIT_KEY, on ? '1' : '0');
 		return !!on;
+	}
+
+	function readHomeSplitRatio() {
+		var n = Number(lsGet(HOME_SPLIT_RATIO_KEY, null));
+		if (Number.isFinite(n) && n >= 28 && n <= 75) return Math.round(n * 10) / 10;
+		return 50;
+	}
+
+	function saveHomeSplitRatio(pct) {
+		var n = Number(pct);
+		var clamped = Number.isFinite(n) ? Math.min(75, Math.max(28, n)) : 50;
+		var val = Math.round(clamped * 10) / 10;
+		lsSet(HOME_SPLIT_RATIO_KEY, String(val));
+		return val;
 	}
 
 	function readHomeGoal() {
@@ -3918,14 +3951,24 @@ function formatNumberCopyText(row, mode) {
 			+ '#dsh-home-root .dsh-chart-num{font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;pointer-events:none}'
 			+ '#dsh-home-root .dsh-chart-num.effect{fill:#1d4ed8}'
 			+ '#dsh-home-root .dsh-chart-num.daily{fill:#3b82f6}'
-			+ '.dsh-home-split{display:flex;width:100%;height:100%;min-height:100%;align-items:stretch;box-sizing:border-box}'
-			+ '.dsh-home-split-left{flex:1 1 50%;min-width:0;overflow-y:auto;overflow-x:hidden}'
+			+ '.dsh-home-split{display:flex;width:100%;height:100%;min-height:100%;align-items:stretch;box-sizing:border-box;position:relative}'
+			+ '.dsh-home-split-left{flex:0 0 50%;min-width:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;-ms-overflow-style:none}'
+			+ '.dsh-home-split-left::-webkit-scrollbar{display:none;width:0;height:0}'
 			+ '.dsh-home-split-left #dsh-home-root{padding:12px 14px}'
-			+ '.dsh-home-split-right{flex:1 1 50%;min-width:0;border-left:1px solid #e5e7eb;background:#fff;display:flex;flex-direction:column}'
+			+ '.dsh-home-split-resizer{flex:0 0 10px;width:10px;position:relative;cursor:col-resize;user-select:none;-webkit-user-select:none;background:#f4f6f9;display:flex;align-items:center;justify-content:center;transition:background .16s ease;z-index:5}'
+			+ '.dsh-home-split-resizer::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;background:#e2e8f0;transform:translateX(-50%);transition:background .16s ease,width .16s ease}'
+			+ '.dsh-home-split-resizer::after{content:"";position:relative;z-index:1;width:4px;height:40px;border-radius:999px;background:#cbd5e1;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 1px 2px rgba(15,23,42,.08);transition:background .16s ease,height .16s ease,box-shadow .16s ease}'
+			+ '.dsh-home-split-resizer:hover,.dsh-home-split.is-resizing .dsh-home-split-resizer{background:#eff6ff}'
+			+ '.dsh-home-split-resizer:hover::before,.dsh-home-split.is-resizing .dsh-home-split-resizer::before{width:2px;background:#93c5fd}'
+			+ '.dsh-home-split-resizer:hover::after,.dsh-home-split.is-resizing .dsh-home-split-resizer::after{height:56px;background:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.16)}'
+			+ '.dsh-home-split-right{flex:1 1 0;min-width:0;background:#fff;display:flex;flex-direction:column}'
 			+ '#dsh-home-split-iframe{width:100%;height:100%;min-height:680px;border:0;display:block;flex:1 1 auto}'
-			+ '.dsh-home-split.is-single .dsh-home-split-left{flex:1 1 100%}'
-			+ '.dsh-home-split.is-single .dsh-home-split-right{display:none}'
-			+ '@media (max-width:1024px){.dsh-home-split{flex-direction:column;height:auto}.dsh-home-split-right{border-left:0;border-top:1px solid #e5e7eb;min-height:680px}}'
+			+ '.dsh-home-split.is-resizing{user-select:none;-webkit-user-select:none;cursor:col-resize}'
+			+ '.dsh-home-split.is-resizing #dsh-home-split-iframe{pointer-events:none}'
+			+ '.dsh-home-split.is-single .dsh-home-split-left{flex:1 1 100%!important;scrollbar-width:auto;-ms-overflow-style:auto}'
+			+ '.dsh-home-split.is-single .dsh-home-split-left::-webkit-scrollbar{display:block;width:auto;height:auto}'
+			+ '.dsh-home-split.is-single .dsh-home-split-resizer,.dsh-home-split.is-single .dsh-home-split-right{display:none}'
+			+ '@media (max-width:1024px){.dsh-home-split{flex-direction:column;height:auto}.dsh-home-split-left{flex:1 1 auto!important}.dsh-home-split-resizer{display:none}.dsh-home-split-right{border-top:1px solid #e5e7eb;min-height:680px}}'
 			+ '#dsh-home-root .dsh-chart-key--effect{color:#1d4ed8;font-weight:600}'
 			+ '#dsh-home-root .dsh-chart-key--daily{color:#3b82f6;font-weight:600}'
 			+ '#dsh-home-root .dsh-chart-key--target{color:#6b7280}'
@@ -4864,14 +4907,63 @@ function formatNumberCopyText(row, mode) {
 			]),
 		]);
 		if (splitList) {
+			var splitRatio = readHomeSplitRatio();
 			var splitIframe = h('iframe', splitEnabled
 				? { id: 'dsh-home-split-iframe', src: LIST_PAGE_PATH + '?dsh_split=1' }
 				: { id: 'dsh-home-split-iframe', 'data-src': LIST_PAGE_PATH + '?dsh_split=1' });
+			var splitLeft = h('div', { id: 'dsh-home-split-left', className: 'dsh-home-split-left', css: 'flex:0 0 ' + splitRatio + '%' }, [root]);
+			var splitResizer = h('div', {
+				id: 'dsh-home-split-resizer',
+				className: 'dsh-home-split-resizer',
+				title: '左右拖拽调节宽度（双击恢复 50%）',
+			});
+			var splitRight = h('div', { id: 'dsh-home-split-right', className: 'dsh-home-split-right' }, [splitIframe]);
 			var splitWrap = h('div', { id: 'dsh-home-split', className: 'dsh-home-split' + (splitEnabled ? '' : ' is-single') }, [
-				h('div', { id: 'dsh-home-split-left', className: 'dsh-home-split-left' }, [root]),
-				h('div', { id: 'dsh-home-split-right', className: 'dsh-home-split-right' }, [splitIframe]),
+				splitLeft,
+				splitResizer,
+				splitRight,
 			]);
 			pane.appendChild(splitWrap);
+			var applySplitRatio = function (pct) {
+				splitRatio = Math.round(Math.min(75, Math.max(28, Number(pct) || 50)) * 10) / 10;
+				if (splitLeft.style) splitLeft.style.flex = '0 0 ' + splitRatio + '%';
+			};
+			splitResizer.addEventListener('mousedown', function (ev) {
+				if (!splitEnabled || (ev && ev.button && ev.button !== 0)) return;
+				if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+				var rect = typeof splitWrap.getBoundingClientRect === 'function' ? splitWrap.getBoundingClientRect() : null;
+				if (!rect || !rect.width) return;
+				setClassFlag(splitWrap, 'is-resizing', true);
+				var rafId = 0;
+				var onMove = function (moveEv) {
+					var x = moveEv && typeof moveEv.clientX === 'number' ? moveEv.clientX : rect.left + rect.width * 0.5;
+					applySplitRatio(((x - rect.left) / rect.width) * 100);
+					if (!rafId && typeof window.requestAnimationFrame === 'function') {
+						rafId = window.requestAnimationFrame(function () {
+							rafId = 0;
+							drawDashboardChart();
+						});
+					}
+				};
+				var onUp = function () {
+					window.removeEventListener('mousemove', onMove);
+					window.removeEventListener('mouseup', onUp);
+					if (rafId && typeof window.cancelAnimationFrame === 'function') {
+						window.cancelAnimationFrame(rafId);
+						rafId = 0;
+					}
+					setClassFlag(splitWrap, 'is-resizing', false);
+					saveHomeSplitRatio(splitRatio);
+					drawDashboardChart();
+				};
+				window.addEventListener('mousemove', onMove);
+				window.addEventListener('mouseup', onUp);
+			});
+			splitResizer.addEventListener('dblclick', function () {
+				if (!splitEnabled) return;
+				applySplitRatio(saveHomeSplitRatio(50));
+				drawDashboardChart();
+			});
 			if (splitToggleBtn) {
 				splitToggleBtn.addEventListener('click', function () {
 					splitEnabled = saveHomeSplit(!splitEnabled);
