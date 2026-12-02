@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.0.3
+// @version      3.0.4
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值并按空档挑好预约时间；支持工作台 #dsh-fill= 推送与「贴」/ Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.0.3 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.0.4 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项、带出上次基地/社区，并挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或点页签条「贴」/ 按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.0.3';
+	var VERSION = '3.0.4';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -3623,7 +3623,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	/* ==================================================================
-	 * 08 dashboard —— 对外提供：installListSniffer · renderDashboard · bindNativeHomeTab · openHomeModal
+	 * 08a dash-net —— 仪表盘网络层：列表嗅探 · 元数据解析 · 6 并发无锁请求池 · 精简快照缓存 · 跨月日志核对 · 并发分页
 	 * ================================================================== */
 
 	var LIST_META_KEY = 'wx-invite-helper-list-meta';
@@ -4184,6 +4184,9 @@ function formatNumberCopyText(row, mode) {
 		});
 	}
 
+	/* ==================================================================
+	 * 08b dash-ui —— 仪表盘界面层：样式 · 状态与汇总调度 · 双折线图 · 分屏拖拽 · 主页挂载与弹窗
+	 * ================================================================== */
 	function ensureHomeStyles() {
 		ensureStyle('dsh-home-styles', ''
 			+ '.layadmin-tabsbody-item[data-dsh-home="1"]{overflow-y:auto!important;overflow-x:hidden!important;-webkit-overflow-scrolling:touch}'
