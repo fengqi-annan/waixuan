@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.0.4
+// @version      3.0.5
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
-// @description  点开「新增」自动预填固定值并按空档挑好预约时间；支持工作台 #dsh-fill= 推送与「贴」/ Alt+Shift+V 粘贴填表（提交由你自己点）
+// @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
 // @match        http://wx.qgxkt.doupeixun.cn/*
 // @match        https://wx.qgxkt.doupeixun.cn/*
@@ -11,10 +11,10 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.0.4 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.0.5 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
-   ② 点开「新增」：自动填固定项、带出上次基地/社区，并挑最近可约时段。
-   ③ 工作台推 #dsh-fill= 或点页签条「贴」/ 按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
+   ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
+   ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
    最后那一下「提交」永远由你自己点。 */
 (function () {
 	'use strict';
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.0.4';
+	var VERSION = '3.0.5';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -1327,6 +1327,7 @@ function buildQuickFilterPreset(presetKey, nowDate, opts) {
 	var attendYes = String(o.attendYes != null && o.attendYes !== '' ? o.attendYes : '1');
 	var attendNo = String(o.attendNo != null && o.attendNo !== '' ? o.attendNo : '0');
 	var trainedStatus = String(o.trainedStatus != null && o.trainedStatus !== '' ? o.trainedStatus : '4');
+	var trainingDateType = String(o.trainingDateType != null && o.trainingDateType !== '' ? o.trainingDateType : '培训日期');
 	var pad2 = function (n) { return (n < 10 ? '0' : '') + String(n); };
 	var y = d.getFullYear();
 	var m = d.getMonth() + 1;
@@ -1368,7 +1369,7 @@ function buildQuickFilterPreset(presetKey, nowDate, opts) {
 		fields.dateRange_type = '登记日期';
 		fields.dateRange = today + sep + today;
 	} else if (presetKey === 'month_joined') {
-		fields.dateRange_type = '面试日期';
+		fields.dateRange_type = trainingDateType;
 		fields.dateRange = monthStart + sep + monthEnd;
 		fields.status = trainedStatus;
 	}
@@ -1653,16 +1654,24 @@ function formatNumberCopyText(row, mode) {
 				return true;
 			} catch (e) { /* fallback */ }
 		}
+		if (!document || !document.body || typeof document.createElement !== 'function') return false;
+		var ta = null;
 		try {
-			var ta = document.createElement('textarea');
+			ta = document.createElement('textarea');
 			ta.value = text;
 			ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
 			document.body.appendChild(ta);
+			if (typeof ta.focus === 'function') ta.focus();
 			if (typeof ta.select === 'function') ta.select();
-			if (typeof document.execCommand === 'function') document.execCommand('copy');
+			var copied = typeof document.execCommand === 'function' ? Boolean(document.execCommand('copy')) : false;
 			if (ta.parentNode) ta.parentNode.removeChild(ta);
-			return true;
-		} catch (e) { return false; }
+			return copied;
+		} catch (e) {
+			if (ta && ta.parentNode) {
+				try { ta.parentNode.removeChild(ta); } catch (e2) { /* ignore */ }
+			}
+			return false;
+		}
 	}
 
 	/* ==================================================================
@@ -2559,6 +2568,7 @@ function formatNumberCopyText(row, mode) {
 					attendYes: resolveSelectOptionValue(form, 'is_attend', '是', '1'),
 					attendNo: resolveSelectOptionValue(form, 'is_attend', '否', '0'),
 					trainedStatus: resolveSelectOptionValue(form, 'status', '已培训', '4'),
+					trainingDateType: resolveSelectOptionValue(form, 'dateRange_type', '培训日期', '培训日期'),
 				});
 				applyListFilterValues(fields, presetKey === 'reset' ? '' : id);
 			});
@@ -2816,7 +2826,8 @@ function formatNumberCopyText(row, mode) {
 			var f = String(th.getAttribute ? (th.getAttribute('data-field') || '') : '').trim();
 			var txt = String(th.textContent || '').replace(/\s+/g, '');
 			var isSpecial = String(th.className || '').indexOf('layui-table-col-special') >= 0;
-			if (txt === '操作' || isSpecial) actionFields[f] = true;
+			var hasCtrl = Boolean(th.querySelector && th.querySelector('input, button, a'));
+			if (txt === '操作' || (isSpecial && (txt !== '' || hasCtrl))) actionFields[f] = true;
 		}
 		var orderList = listTableColumnOrder();
 		var orderSet = {};
@@ -3043,9 +3054,18 @@ function formatNumberCopyText(row, mode) {
 		for (var i = 0; i < DAYS_AHEAD; i += 1) {
 			dates.push(isoOf(new Date(now.getTime() + i * 86400000)));
 		}
+		var textByDate = {};
 		return pickLazySlot(dates, function (date) {
-			return askCount(organizeId, date);
-		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() });
+			return askCount(organizeId, date).then(function (txt) {
+				textByDate[date] = txt;
+				return txt;
+			});
+		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() }).then(function (slot) {
+			if (slot && slot.ok) {
+				slot.rawText = textByDate[slot.date] || '';
+			}
+			return slot;
+		});
 	}
 
 	function formFieldValues(doc) {
@@ -3094,8 +3114,31 @@ function formatNumberCopyText(row, mode) {
 			+ '}catch(e){}})(' + JSON.stringify(values) + ');');
 	}
 
-	/** 兜底：自己查一次占用，按网站自己的写法塞进那个红字容器。 */
-	function fillCountLabel(doc) {
+	/** 写入红字余量提示与隐藏域 yy_count。 */
+	function writeCountLabel(doc, text) {
+		var txt = String(text || '').trim();
+		if (!doc || !txt) return false;
+		var label = byId(doc, 'label_yy_count_post');
+		if (label) label.innerHTML = txt;
+		var hidden = doc.getElementsByName ? doc.getElementsByName('yy_count') : null;
+		if (hidden && hidden.length) {
+			try { hidden[0].value = txt; } catch (e) { /* ignore */ }
+		}
+		return Boolean(label);
+	}
+
+	/** 兜底：若页面红字为空或缺少具体时段余量，直接写入已查到的占用或补查一次。 */
+	function fillCountLabel(doc, prefetchedText) {
+		var label = byId(doc, 'label_yy_count_post');
+		if (!label) return;
+		var curHtml = String(label.innerHTML || '').trim();
+		if (/\d{1,2}:00-\d{1,2}:00/.test(curHtml)) return;
+		var pre = String(prefetchedText || '').trim();
+		if (/\d{1,2}:00-\d{1,2}:00/.test(pre)) {
+			writeCountLabel(doc, pre);
+			return;
+		}
+		if (curHtml) return;
 		var orgs = doc.getElementsByName('organize_id');
 		var org = orgs && orgs.length ? String(orgs[0].value || '') : '';
 		if (!org) return;
@@ -3103,10 +3146,14 @@ function formatNumberCopyText(row, mode) {
 		var day = days && days.length ? String(days[0].value || '') : '';
 		askCount(org, day || isoOf(new Date())).then(function (text) {
 			if (!text) return;
-			var label = byId(doc, 'label_yy_count_post');
-			if (!label || String(label.innerHTML || '').trim()) return;
-			label.innerHTML = text;
-			console.log('[邀约助手] 红字（每小时还剩几个）网站没刷，我们自己填上了');
+			var lbl = byId(doc, 'label_yy_count_post');
+			if (!lbl) return;
+			var nowHtml = String(lbl.innerHTML || '').trim();
+			if (/\d{1,2}:00-\d{1,2}:00/.test(nowHtml)) return;
+			if (!nowHtml || /\d{1,2}:00-\d{1,2}:00/.test(text)) {
+				writeCountLabel(doc, text);
+				console.log('[邀约助手] 红字（每小时还剩几个）网站没刷，我们自己填上了');
+			}
 		}).catch(function () { /* 忽略网络异常 */ });
 	}
 
@@ -3193,7 +3240,7 @@ function formatNumberCopyText(row, mode) {
 	}
 
 	/** 让网站把那行红字刷出来；社区还没选就先不动。 */
-	function refreshCount(doc) {
+	function refreshCount(doc, prefetchedText) {
 		var orgs = doc.getElementsByName('organize_id');
 		if (!orgs || !orgs.length || !String(orgs[0].value || '').trim()) return;
 		syncPagePost(doc);
@@ -3218,7 +3265,7 @@ function formatNumberCopyText(row, mode) {
 				+ '}catch(e){}})();');
 			if (!bridged) console.log('[邀约助手] 无法向页面注入刷红字脚本，改为自己查一次');
 		}
-		window.setTimeout(function () { fillCountLabel(doc); }, 1000);
+		window.setTimeout(function () { fillCountLabel(doc, prefetchedText); }, 1000);
 	}
 
 	/* ==================================================================
@@ -3388,7 +3435,8 @@ function formatNumberCopyText(row, mode) {
 				console.log('[邀约助手] 写进去 ' + stats.written + ' 栏；这一页上没有的字段：', stats.missing);
 				report(slot, data, clip.names);
 				watchForm(doc, data, clip.names);
-				refreshCount(doc);
+				if (slot.rawText) writeCountLabel(doc, slot.rawText);
+				refreshCount(doc, slot.rawText);
 				ensureFocusSubmit(doc);
 			}, { form: WX_FORM, onFail: function (report2) {
 				clipOpening = false;
@@ -3434,26 +3482,15 @@ function formatNumberCopyText(row, mode) {
 	 * 手动点「新增」自动预填（无需工作台也可用）
 	 * ================================================================== */
 
-	var LAST_KEY = 'wx-invite-helper-last';
-
-	function remember(entry) {
-		lsSet(LAST_KEY, JSON.stringify(entry));
-	}
-
-	function remembered() {
-		var data = lsJson(LAST_KEY, null);
-		return data && data.jd ? data : null;
+	function clearLegacyRemembered() {
+		try {
+			if (window.localStorage && typeof window.localStorage.removeItem === 'function') {
+				window.localStorage.removeItem('wx-invite-helper-last');
+			}
+		} catch (e) { /* ignore */ }
 	}
 
 	function selectOf(doc, name) { return doc.querySelector('[name=' + name + ']'); }
-
-	/** 把上次用过的基地/社区选上（社区那一栏的选项可能还没拉回来，就自己补一个）。 */
-	function applyRemembered(doc) {
-		var last = remembered();
-		if (!last) return;
-		fillForm(doc, { jd_user_sn: last.jd, organize_id: last.id }, { community: last.name });
-		console.log('[邀约助手] 带出上次的基地/社区：' + (last.base || '') + ' / ' + (last.name || ''));
-	}
 
 	/** 页面自己的 layui 要好几秒才就绪；等它一就绪，再 render 一次，把界面刷成实际的值（若用户正展开下拉则顺延一拍）。 */
 	function renderOnce(doc, state) {
@@ -3560,17 +3597,21 @@ function formatNumberCopyText(row, mode) {
 			if (busy) return;
 			if (pair === lastPair && String(time.value || '').trim()) return;
 			busy = true;
-			var communityName = org.selectedIndex >= 0 && org.options[org.selectedIndex] ? String(org.options[org.selectedIndex].text || '') : '';
-			refreshCount(doc);
 			nearestSlot(org.value).then(function (slot) {
 				busy = false;
 				if (isClaimed(doc)) return;
 				lastPair = pair;
-				if (!slot.ok) { toast('这几天都没空档：时间段要你自己定（' + slot.error + '）', true); return; }
+				if (!slot.ok) {
+					syncPagePost(doc);
+					toast('这几天都没空档：时间段要你自己定（' + slot.error + '）', true);
+					return;
+				}
 				fillForm(doc, {
 					yy_interview_date: slot.date, yy_hour: slot.hour, yy_min: slot.minute,
 				}, {});
-				remember({ jd: jd.value, id: org.value, name: communityName, base: '' });
+				syncPagePost(doc);
+				if (slot.rawText) writeCountLabel(doc, slot.rawText);
+				else refreshCount(doc);
 				ensureFocusSubmit(doc);
 				console.log('[邀约助手] 时间填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '（' + slot.reason + '）');
 				toast('时间已按最近空档填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '\n（' + slot.reason + '）—— 核对后点「提交」');
@@ -3584,6 +3625,7 @@ function formatNumberCopyText(row, mode) {
 
 	function prefill(doc) {
 		if (isClaimed(doc)) return;
+		clearLegacyRemembered();
 		var now = today();
 		var defaultPost = readHomePost();
 		var want = {
@@ -3594,12 +3636,10 @@ function formatNumberCopyText(row, mode) {
 		if (defaultPost) want.post = defaultPost;
 		var stats = fillForm(doc, want, {});
 		lastStats = stats;
-		applyRemembered(doc);
 		syncPagePost(doc);
 		console.log('[邀约助手] 固定值写了 ' + stats.written + ' 栏（渠道=' + FIXED.channel + ' 岗位=' + (defaultPost || '不选择')
-			+ ' 性别=' + FIXED.gender + ' 登记日期=' + now + '）；这一页上没有的：', stats.missing);
+			+ ' 性别=' + FIXED.gender + ' 登记日期=' + now + '，基地/社区留白）；这一页上没有的：', stats.missing);
 		watchForm(doc, want, {});
-		refreshCount(doc);
 		watchSlot(doc);
 	}
 
@@ -3753,8 +3793,13 @@ function formatNumberCopyText(row, mode) {
 			+ 'window.__dshSniffEnabled=true;'
 			+ 'function saveFormSnapshot(){try{'
 			+ 'var form=document.querySelector("form");if(!form)return;'
+			+ 'var clone=form.cloneNode(true);'
+			+ 'var junk=clone.querySelectorAll("script,style,.layui-form-select");'
+			+ 'for(var ji=0;ji<junk.length;ji+=1){if(junk[ji].parentNode)junk[ji].parentNode.removeChild(junk[ji]);}'
 			+ 'var prev={};try{prev=JSON.parse(localStorage.getItem(' + JSON.stringify(LIST_META_KEY) + ')||"{}")||{};}catch(e){}'
-			+ 'prev.formHtml=form.outerHTML;'
+			+ 'prev.formHtml=clone.outerHTML;'
+			+ 'var snM=/(?:^|;\\s*)cook_user_user_sn=([^;]+)/.exec(String(document.cookie||""));'
+			+ 'if(snM)prev.userSn=decodeURIComponent(snM[1]);'
 			+ 'localStorage.setItem(' + JSON.stringify(LIST_META_KEY) + ',JSON.stringify(prev));'
 			+ '}catch(e){}}'
 			+ 'if(document.readyState==="complete"||document.readyState==="interactive")saveFormSnapshot();'
@@ -3829,11 +3874,24 @@ function formatNumberCopyText(row, mode) {
 		if (cachedHtmlMeta && !forceFetch) {
 			return Promise.resolve(mergeMeta(cachedHtmlMeta));
 		}
+		if (!forceFetch && sniffed.parsedHtmlMeta && typeof sniffed.parsedHtmlMeta === 'object'
+			&& (!curSn || !sniffed.parsedUserSn || sniffed.parsedUserSn === curSn)
+			&& sniffed.parsedHtmlMeta.outParaSign) {
+			cachedHtmlMeta = sniffed.parsedHtmlMeta;
+			return Promise.resolve(mergeMeta(cachedHtmlMeta));
+		}
 		return siteFetch(LIST_PAGE_PATH, { credentials: 'same-origin' }).then(function (r) {
 			if (!r || r.ok === false) throw new Error('HTTP ' + (r ? r.status : 'error'));
 			return r.text();
 		}).then(function (html) {
 			cachedHtmlMeta = parseListMetaFromHtml(html);
+			try {
+				var prevMeta = readSniffedMeta();
+				if (!prevMeta || typeof prevMeta !== 'object') prevMeta = {};
+				prevMeta.parsedHtmlMeta = cachedHtmlMeta;
+				prevMeta.parsedUserSn = curSn || '';
+				lsSet(LIST_META_KEY, JSON.stringify(prevMeta));
+			} catch (e) { /* ignore */ }
 			return mergeMeta(cachedHtmlMeta);
 		}).catch(function () {
 			return mergeMeta(cachedHtmlMeta || {});
@@ -3936,22 +3994,25 @@ function formatNumberCopyText(row, mode) {
 		lsSet(HOME_CROSS_LOG_CACHE_KEY, JSON.stringify(cache));
 	}
 
-	function detailSnapKey(ym, post) {
-		var curSn = String(readCookie('cook_user_user_sn') || '').trim();
-		return curSn + '|' + String(ym || '').trim() + '|' + String(post || '').trim();
+	function currentAccountCacheKey() {
+		return String(readCookie('cook_user_user_sn') || '').trim() || currentUserName() || 'anon';
 	}
 
-	function readDetailSnapshot(ym, post) {
+	function detailSnapKey(ym) {
+		return currentAccountCacheKey() + '|' + String(ym || '').trim();
+	}
+
+	function readDetailSnapshot(ym) {
 		var all = lsJson(HOME_DETAIL_SNAP_KEY, null);
 		if (!all || typeof all !== 'object') return null;
-		var key = detailSnapKey(ym, post);
+		var key = detailSnapKey(ym);
 		var entry = all[key];
 		if (!entry || typeof entry !== 'object' || !entry.fp) return null;
 		if (!Array.isArray(entry.monthAllRows) || !Array.isArray(entry.trainRows)) return null;
 		return entry;
 	}
 
-	function writeDetailSnapshot(ym, post, payload) {
+	function writeDetailSnapshot(ym, payload) {
 		try {
 			var all = lsJson(HOME_DETAIL_SNAP_KEY, null);
 			if (!all || typeof all !== 'object') all = {};
@@ -3964,7 +4025,7 @@ function formatNumberCopyText(row, mode) {
 				}
 				return out;
 			};
-			all[detailSnapKey(ym, post)] = {
+			all[detailSnapKey(ym)] = {
 				fp: String((payload && payload.fp) || ''),
 				arrivedCount: Number((payload && payload.arrivedCount) || 0),
 				truncated: Boolean(payload && payload.truncated),
@@ -3983,9 +4044,13 @@ function formatNumberCopyText(row, mode) {
 		} catch (e) { /* ignore quota errors */ }
 	}
 
+	function crossMonthScanKey(monthStart) {
+		return 'month_scanned:' + currentAccountCacheKey() + ':' + String(monthStart || '').trim();
+	}
+
 	function readCachedMonthCrossResult(monthStart) {
 		var parsed = readCrossCache();
-		var entry = parsed['month_scanned:' + monthStart];
+		var entry = parsed[crossMonthScanKey(monthStart)];
 		if (entry && typeof entry.count === 'number') {
 			return {
 				count: entry.count,
@@ -3999,7 +4064,7 @@ function formatNumberCopyText(row, mode) {
 
 	function saveCachedMonthCrossResult(monthStart, count, ids, names, dates) {
 		var cache = readCrossCache();
-		cache['month_scanned:' + monthStart] = {
+		cache[crossMonthScanKey(monthStart)] = {
 			count: Number(count || 0),
 			ids: Array.isArray(ids) ? ids : [],
 			names: Array.isArray(names) ? names : [],
@@ -4237,8 +4302,6 @@ function formatNumberCopyText(row, mode) {
 			+ '#dsh-home-root .dsh-btn.dsh-btn-sm{padding:3px 10px;font-size:11px;border-radius:999px;font-weight:600}'
 			+ '#dsh-home-root .dsh-btn.dsh-btn-sm.accent{background:linear-gradient(180deg,#eff6ff 0%,#dbeafe 100%);border-color:rgba(37,99,235,.24);color:#1d4ed8;box-shadow:inset 0 1px 0 rgba(255,255,255,.88),0 1px 2px rgba(15,23,42,.04)}'
 			+ '#dsh-home-root .dsh-btn.dsh-btn-sm.accent:hover:not(:disabled){color:#1e40af;background:linear-gradient(180deg,#eff6ff 0%,#bfdbfe 100%);border-color:rgba(37,99,235,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 4px 10px -2px rgba(37,99,235,.24)}'
-			+ '#dsh-home-root .dsh-btn.dsh-btn-sm.red{background:linear-gradient(180deg,#fff1f2 0%,#ffe4e6 100%);border-color:rgba(225,29,72,.22);color:#e11d48;box-shadow:inset 0 1px 0 rgba(255,255,255,.88),0 1px 2px rgba(15,23,42,.04)}'
-			+ '#dsh-home-root .dsh-btn.dsh-btn-sm.red:hover:not(:disabled){color:#be123c;background:linear-gradient(180deg,#fff1f2 0%,#fecdd3 100%);border-color:rgba(225,29,72,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 4px 10px -2px rgba(225,29,72,.24)}'
 			+ '#dsh-home-root .dsh-grid-month{display:grid;grid-template-columns:2fr 3fr 2fr;gap:12px;overflow:visible}'
 			+ '@media (max-width:780px){#dsh-home-root .dsh-grid-3,#dsh-home-root .dsh-grid-2,#dsh-home-root .dsh-grid-month{grid-template-columns:1fr}#dsh-home-root .dsh-grid-4{grid-template-columns:repeat(2,minmax(150px,1fr))}}'
 			+ '@media (max-width:520px){#dsh-home-root .dsh-grid-4{grid-template-columns:1fr}}'
@@ -4331,7 +4394,26 @@ function formatNumberCopyText(row, mode) {
 		updatedAt: '',
 		meta: null,
 		runId: 0,
+		pendingCopyYm: '',
+		copyResetTimer: null,
 	};
+
+	function setDetailBtnState(text, autoRestore) {
+		if (dashState.copyResetTimer) {
+			try { window.clearTimeout(dashState.copyResetTimer); } catch (e) { /* ignore */ }
+			dashState.copyResetTimer = null;
+		}
+		var btn = byId(document, 'dsh-hm-month-detail');
+		if (!btn) return;
+		btn.textContent = text;
+		if (autoRestore) {
+			dashState.copyResetTimer = window.setTimeout(function () {
+				dashState.copyResetTimer = null;
+				var b2 = byId(document, 'dsh-hm-month-detail');
+				if (b2 && dashState.pendingCopyYm !== dashState.month) b2.textContent = '明细';
+			}, 1800);
+		}
+	}
 
 	function fmtVal(v) {
 		return typeof v === 'number' && Number.isFinite(v) ? String(v) : '—';
@@ -4556,6 +4638,7 @@ function formatNumberCopyText(row, mode) {
 		c.monthArrived = sum.monthArrived;
 		c.monthDaily = sum.monthDaily;
 		c.monthChartYm = dashState.month;
+		c.monthLoadedYm = dashState.month;
 		c.monthValidSource = 'detail';
 	}
 
@@ -4590,7 +4673,7 @@ function formatNumberCopyText(row, mode) {
 					dayWaitingBreakdown: c.dayWaitingBreakdown || '',
 				};
 			}
-			if (c.monthChartYm === dashState.month && c.monthArrived != null) {
+			if ((c.monthLoadedYm === dashState.month || c.monthChartYm === dashState.month) && c.monthArrived != null) {
 				store.months[dashState.month] = copyMonthFields(c, {});
 			}
 			if (c.dayInterviewed != null) {
@@ -4629,7 +4712,10 @@ function formatNumberCopyText(row, mode) {
 			var mEntry = data.months && data.months[dashState.month];
 			if (mEntry) {
 				copyMonthFields(mEntry, next);
-				next.monthChartYm = dashState.month;
+				next.monthLoadedYm = dashState.month;
+				if (mEntry.monthDaily && Object.keys(mEntry.monthDaily).length > 0) {
+					next.monthChartYm = dashState.month;
+				}
 				hasAny = true;
 			}
 			var dEntry = data.days && data.days[dashState.day];
@@ -4709,9 +4795,11 @@ function formatNumberCopyText(row, mode) {
 	var DASH_TASK_HANDLERS = {
 		fastArrived: function (res) {
 			dashState.counts.monthArrived = res;
+			dashState.counts.monthLoadedYm = dashState.month;
 		},
 		fastPass: function (res, ctx) {
 			ctx.fastPassCount = res;
+			dashState.counts.monthLoadedYm = dashState.month;
 			if (ctx.fastRejectCount !== null) {
 				dashState.counts.monthFastValid = ctx.fastPassCount + ctx.fastRejectCount;
 				dashState.counts.monthValidSource = 'fast';
@@ -4719,6 +4807,7 @@ function formatNumberCopyText(row, mode) {
 		},
 		fastReject: function (res, ctx) {
 			ctx.fastRejectCount = res;
+			dashState.counts.monthLoadedYm = dashState.month;
 			if (ctx.fastPassCount !== null) {
 				dashState.counts.monthFastValid = ctx.fastPassCount + ctx.fastRejectCount;
 				dashState.counts.monthValidSource = 'fast';
@@ -4728,6 +4817,7 @@ function formatNumberCopyText(row, mode) {
 			var toSum = summarizeTrainRows(res.rows);
 			dashState.counts.monthTrainTrained = toSum.monthTrainTrained;
 			dashState.counts.monthTrainLost = toSum.monthTrainLost;
+			dashState.counts.monthLoadedYm = dashState.month;
 			ctx.trainRows = toSum.trainRows;
 			dashState.lastTrainRows = toSum.trainRows;
 			dashState.lastTrainYm = dashState.month;
@@ -4736,6 +4826,7 @@ function formatNumberCopyText(row, mode) {
 			var tSum = summarizeTrainRows(res.rows);
 			dashState.counts.monthTrainTrained = tSum.monthTrainTrained;
 			dashState.counts.monthTrainLost = tSum.monthTrainLost;
+			dashState.counts.monthLoadedYm = dashState.month;
 			ctx.trainRows = tSum.trainRows;
 			dashState.lastTrainRows = tSum.trainRows;
 			dashState.lastTrainYm = dashState.month;
@@ -4840,6 +4931,7 @@ function formatNumberCopyText(row, mode) {
 		},
 		count: function (res, ctx, t) {
 			dashState.counts[t.key] = res;
+			if (t.group === 'month') dashState.counts.monthLoadedYm = dashState.month;
 		},
 	};
 
@@ -4863,6 +4955,7 @@ function formatNumberCopyText(row, mode) {
 			stopChartReplay();
 			dashState.monthLoading = includeMonth;
 			if (includeMonth) {
+				dashState.counts.monthLoadedYm = '';
 				dashState.counts.monthTrainTrained = null;
 				dashState.counts.monthTrainLost = null;
 				dashState.counts.monthFastValid = null;
@@ -4872,7 +4965,7 @@ function formatNumberCopyText(row, mode) {
 				dashState.counts.monthInvalidAttend = null;
 				dashState.counts.monthArrived = null;
 			}
-			if (includeMonthDetail || dashState.counts.monthChartYm !== dashState.month) {
+			if (includeMonthDetail || (dashState.counts.monthLoadedYm !== dashState.month && dashState.counts.monthChartYm !== dashState.month)) {
 				dashState.monthAllRows = [];
 				dashState.monthAllYm = '';
 				dashState.monthAllTruncated = false;
@@ -4886,6 +4979,10 @@ function formatNumberCopyText(row, mode) {
 				dashState.counts.monthCommunityRows = [];
 				dashState.counts.monthChartYm = '';
 				dashState.counts.monthTruncatedNote = '';
+			}
+			if (includeMonthDetail) {
+				dashState.pendingCopyYm = '';
+				setDetailBtnState('明细', false);
 			}
 		}
 		if (scope === 'day'
@@ -4930,7 +5027,7 @@ function formatNumberCopyText(row, mode) {
 		}
 		paintDashboard();
 
-		return resolveListMeta(Boolean(forceMeta)).then(function (meta) {
+		return resolveListMeta(Boolean(forceMeta || forceRefresh)).then(function (meta) {
 			if (dashState.runId !== runId) return;
 			dashState.meta = meta;
 			var mr = monthRange(dashState.month);
@@ -5038,7 +5135,7 @@ function formatNumberCopyText(row, mode) {
 						return Promise.resolve(DASH_TASK_HANDLERS.trainAll(trainRes, ctx)).then(function () {
 							if (dashState.runId !== runId) return;
 							if (!fromSnap) {
-								writeDetailSnapshot(dashState.month, dashState.post, {
+								writeDetailSnapshot(dashState.month, {
 									fp: fp,
 									arrivedCount: arrRes.count,
 									truncated: Boolean(arrRes.truncated),
@@ -5050,11 +5147,28 @@ function formatNumberCopyText(row, mode) {
 							if (srcRowsForComm.length || ctx.trainRows.length) {
 								dashState.counts.monthCommunityRows = summarizeMonthByCommunity(srcRowsForComm, ctx.trainRows, ctx.crossResIds);
 							}
-							return finishLoad(fromSnap ? '就绪（明细缓存命中，秒级对账完成）' : '就绪');
+							var cRows = Array.isArray(dashState.counts.monthCommunityRows) ? dashState.counts.monthCommunityRows : [];
+							if (cRows.length) {
+								var tsv = formatMonthCommunityTsv(cRows);
+								if (copyTextFallback(tsv)) {
+									dashState.pendingCopyYm = '';
+									finishLoad(fromSnap ? '就绪（明细缓存命中，已自动复制分社区月报）' : '就绪（已自动复制分社区月报）');
+									setDetailBtnState('已复制 ✓', true);
+									toast('已复制 ' + cRows.length + ' 个社区的月报明细（可直接粘贴到 Excel / 腾讯表格）');
+									return;
+								}
+								dashState.pendingCopyYm = dashState.month;
+								finishLoad('明细已就绪（耗时较长浏览器限制自动写剪贴板，点「点此复制」即可复制）');
+								setDetailBtnState('点此复制', false);
+								return;
+							}
+							dashState.pendingCopyYm = '';
+							finishLoad(fromSnap ? '就绪（明细缓存命中，本月暂无社区记录）' : '就绪（本月暂无社区记录）');
+							setDetailBtnState('明细', false);
 						});
 					};
 
-					var snap = !forceRefresh ? readDetailSnapshot(dashState.month, dashState.post) : null;
+					var snap = !forceRefresh ? readDetailSnapshot(dashState.month) : null;
 					if (snap && snap.fp === fp) {
 						return applyDetailResults(
 							{ count: snap.arrivedCount, rows: snap.monthAllRows, truncated: Boolean(snap.truncated) },
@@ -5223,8 +5337,13 @@ function formatNumberCopyText(row, mode) {
 			monthPop.style.display = 'none';
 			monthControl = h('span', { id: 'dsh-hm-month-wrap', className: 'dsh-month-wrap' }, [monthInput, monthBtn, monthPop]);
 		}
-		var monthDetailBtn = h('button', { type: 'button', className: 'dsh-btn dsh-btn-sm accent', id: 'dsh-hm-month-detail', title: '拉取整月明细与跨月核对（补全 5 项公式、跨月改有效、折线图与分社区复制表；按住 Shift 点击强制重拉）', text: '明细' });
-		var monthCopyBtn = h('button', { type: 'button', className: 'dsh-btn dsh-btn-sm red', id: 'dsh-hm-month-copy', title: '复制分社区月报（可直接粘贴到 Excel / 腾讯表格）', text: '复制' });
+		var monthDetailBtn = h('button', {
+			type: 'button',
+			className: 'dsh-btn dsh-btn-sm accent',
+			id: 'dsh-hm-month-detail',
+			title: '拉取整月明细与跨月核对，补全 5 项有效公式与折线图，并自动复制分社区月报（可直接粘贴到 Excel / 腾讯表格，含总计行；二次点击秒读缓存并复制，按住 Shift 点击强制重拉）',
+			text: '明细',
+		});
 		var dayTodayBtn = h('button', { type: 'button', className: 'dsh-btn', id: 'dsh-hm-day-today', text: '今天' });
 		var dayYestBtn = h('button', { type: 'button', className: 'dsh-btn', id: 'dsh-hm-day-yest', text: '昨天' });
 		var dayBeforeBtn = h('button', { type: 'button', className: 'dsh-btn', id: 'dsh-hm-day-before', text: '前天' });
@@ -5279,12 +5398,11 @@ function formatNumberCopyText(row, mode) {
 					h('div', { className: 'dsh-sec-title' }, [
 						h('span', { text: '月报' }),
 						monthDetailBtn,
-						monthCopyBtn,
 						h('span', { className: 'dsh-sec-sub', id: 'dsh-hm-month-range', text: mr.shortStart + ' ~ ' + mr.shortEnd }),
 						h('span', { id: 'dsh-hm-month-status', className: 'dsh-sec-hint', text: '' }),
 					]),
 					h('div', { className: 'dsh-ctrl' }, [
-						h('span', { css: 'font-size:12px;color:#6b7280', text: '岗位：' }),
+						h('span', { css: 'font-size:12px;color:#6b7280', title: '打开「新增」表单时自动预填的面试岗位，不影响月报统计范围', text: '默认岗位：' }),
 						postSelect,
 						h('span', { css: 'font-size:12px;color:#6b7280', text: '目标：' }),
 						goalInput,
@@ -5428,7 +5546,22 @@ function formatNumberCopyText(row, mode) {
 		}
 
 		monthDetailBtn.addEventListener('click', function (e) {
-			loadDashboardData('monthDetail', false, Boolean(e && e.shiftKey));
+			var shift = Boolean(e && e.shiftKey);
+			if (!shift && dashState.pendingCopyYm === dashState.month) {
+				var readyRows = dashState.counts && Array.isArray(dashState.counts.monthCommunityRows)
+					? dashState.counts.monthCommunityRows
+					: [];
+				if (readyRows.length && copyTextFallback(formatMonthCommunityTsv(readyRows))) {
+					dashState.pendingCopyYm = '';
+					dashState.statusText = '就绪（已复制分社区月报）';
+					dashState.statusBad = false;
+					paintDashboard();
+					setDetailBtnState('已复制 ✓', true);
+					toast('已复制 ' + readyRows.length + ' 个社区的月报明细（可直接粘贴到 Excel / 腾讯表格）');
+					return;
+				}
+			}
+			loadDashboardData('monthDetail', false, shift);
 		});
 
 		chartReplayBtn.addEventListener('click', function () {
@@ -5491,7 +5624,9 @@ function formatNumberCopyText(row, mode) {
 			if (!/^\d{4}-\d{2}$/.test(v)) return;
 			if (v === dashState.month) return;
 			dashState.month = v;
-			if (v < today().slice(0, 7) && loadHomeCache() && dashState.counts.monthChartYm === v) {
+			dashState.pendingCopyYm = '';
+			setDetailBtnState('明细', false);
+			if (v < today().slice(0, 7) && loadHomeCache() && dashState.counts.monthLoadedYm === v) {
 				dashState.statusText = '已读历史月份本地缓存（0 请求）';
 				dashState.statusBad = false;
 				paintDashboard();
@@ -5499,23 +5634,6 @@ function formatNumberCopyText(row, mode) {
 			}
 			loadDashboardData('month', false);
 		};
-		monthCopyBtn.addEventListener('click', function () {
-			var cRows = dashState.counts && Array.isArray(dashState.counts.monthCommunityRows)
-				? dashState.counts.monthCommunityRows
-				: [];
-			if (!cRows.length) {
-				toast('暂无分社区月报明细，请先点「刷新月报」或「刷新全部」', true);
-				return;
-			}
-			var tsv = formatMonthCommunityTsv(cRows);
-			if (copyTextFallback(tsv)) {
-				monthCopyBtn.textContent = '已复制 ✓';
-				window.setTimeout(function () { monthCopyBtn.textContent = '复制'; }, 1600);
-				toast('已复制 ' + cRows.length + ' 个社区的月报明细（可直接粘贴到 Excel / 腾讯表格）');
-			} else {
-				toast('复制失败，请检查浏览器剪贴板权限', true);
-			}
-		});
 
 		monthInput.addEventListener('change', function () {
 			applyMonth(monthInput.value);
@@ -6247,9 +6365,7 @@ function formatNumberCopyText(row, mode) {
 		lines.push('「新增」表单：' + (doc ? (doc === document ? '在顶层' : '在 iframe 里') : '没找到')
 			+ (doc && isClaimed(doc) ? '（工作台接管）' : ''));
 		if (lastStats) lines.push('最后一次填的结果：写了 ' + lastStats.written + ' 栏，这一页上没有的：' + JSON.stringify(lastStats.missing));
-		try {
-			lines.push('记住的上次基地/社区：' + String(window.localStorage.getItem(LAST_KEY) || '（空）'));
-		} catch (error) { lines.push('记住的上次基地/社区：（读不到 localStorage）'); }
+		lines.push('默认填表岗位：' + (readHomePost() || '（不选择）') + '（新增时基地/社区留白）');
 		var text = lines.join('\n');
 		console.log(text);
 		return text;
