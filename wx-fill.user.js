@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.0.5
+// @version      3.0.6
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.0.5 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.0.6 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.0.5';
+	var VERSION = '3.0.6';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -645,6 +645,8 @@ function buildFilterJson(meta, spec) {
 		var irMap = m.interviewResultValues || {};
 		obj[irKey] = irMap[s.interviewResult] != null ? irMap[s.interviewResult] : s.interviewResult;
 	}
+	if (s.organizeId) obj.organize_id = String(s.organizeId);
+	if (s.keywords) obj.keywords = String(s.keywords);
 	if (s.dateFrom || s.dateTo) {
 		var from = String(s.dateFrom || s.dateTo || '');
 		var to = String(s.dateTo || s.dateFrom || '');
@@ -1393,6 +1395,262 @@ function formatNumberCopyText(row, mode) {
 	return num;
 }
 
+function parsePostCreatePayload(bodyText) {
+	var raw = String(bodyText || '').trim();
+	if (!raw) return null;
+	var prefix = 'req.data_json=';
+	var idx = raw.indexOf(prefix);
+	if (idx < 0) return null;
+	var jsonStr = raw.slice(idx + prefix.length);
+	var ampIdx = jsonStr.indexOf('&');
+	if (ampIdx >= 0) jsonStr = jsonStr.slice(0, ampIdx);
+	jsonStr = jsonStr.replace(/﹠/g, '&');
+	if (jsonStr.indexOf('%7B') === 0 || jsonStr.indexOf('%7b') === 0) {
+		try { jsonStr = decodeURIComponent(jsonStr); } catch (e) { /* keep raw */ }
+	}
+	try {
+		var obj = JSON.parse(jsonStr);
+		if (!obj || typeof obj !== 'object') return null;
+		var idVal = String(obj.id == null ? '' : obj.id).trim();
+		if (idVal && idVal !== '0') return null;
+		return {
+			organize_id: String(obj.organize_id == null ? '' : obj.organize_id).trim(),
+			boss_username: String(obj.boss_username == null ? '' : obj.boss_username).trim(),
+			wechat_username: String(obj.wechat_username == null ? '' : obj.wechat_username).trim(),
+			wechat_user_id: String(obj.wechat_user_id == null ? '' : obj.wechat_user_id).trim(),
+			c_date: String(obj.c_date == null ? '' : obj.c_date).trim().slice(0, 10),
+			yy_interview_date: String(obj.yy_interview_date == null ? '' : obj.yy_interview_date).trim().slice(0, 10),
+		};
+	} catch (e) {
+		return null;
+	}
+}
+
+function pickNewestCreatedRow(rows, criteria) {
+	var list = Array.isArray(rows) ? rows : [];
+	var c = criteria || {};
+	var orgId = String(c.organize_id || '').trim();
+	var cDate = String(c.c_date || '').trim().slice(0, 10);
+	var boss = String(c.boss_username || '').trim();
+	var wxName = String(c.wechat_username || '').trim();
+	var wxId = String(c.wechat_user_id || '').trim();
+	var hasContact = Boolean(boss || wxName || wxId);
+	var best = null;
+	var bestScore = -1;
+	var bestId = -1;
+	for (var i = 0; i < list.length; i += 1) {
+		var row = list[i];
+		if (!row || typeof row !== 'object') continue;
+		var numCode = String(row.number_code || '').trim();
+		if (!numCode) continue;
+		if (orgId && String(row.organize_id == null ? '' : row.organize_id).trim() !== orgId) continue;
+		var rowCDate = String(row.c_date || row.c_date_s || '').trim().slice(0, 10);
+		if (cDate && rowCDate && rowCDate !== cDate) continue;
+		var score = 0;
+		if (wxName && String(row.wechat_username || '').trim() === wxName) score += 4;
+		if (wxId && String(row.wechat_user_id || '').trim() === wxId) score += 4;
+		if (boss && String(row.boss_username || '').trim() === boss) score += 4;
+		if (hasContact && score <= 0) continue;
+		var rowId = Number(row.id || 0);
+		if (!Number.isFinite(rowId)) rowId = 0;
+		if (score > bestScore || (score === bestScore && rowId > bestId)) {
+			best = row;
+			bestScore = score;
+			bestId = rowId;
+		}
+	}
+	return best;
+}
+
+function buildDashboardCardFilterSpec(cardKey, ctx) {
+	var key = String(cardKey || '').trim();
+	var c = ctx || {};
+	var ym = String(c.month || '').trim();
+	var day = String(c.day || '').trim();
+	var sep = String(c.rangeSep || ' ~ ');
+	var fields = {
+		organize_id: '',
+		number: '',
+		status: '',
+		keywords: '',
+		gender: '',
+		post: '',
+		zp_channel: '',
+		is_attend: '',
+		interviewer: '',
+		interview_result: '',
+		dateRange_type: '',
+		dateRange: '',
+	};
+	var extraSql = '';
+	if (key === 'total-trained') {
+		fields.status = '4';
+	} else if (key === 'total-lost') {
+		fields.status = '6';
+	} else if (key === 'total-joined') {
+		extraSql = 'AND status IN (4, 6)';
+	} else if (key === 'month-joined') {
+		var mrJ = monthRange(ym);
+		fields.dateRange_type = '培训日期';
+		fields.dateRange = mrJ.start + sep + mrJ.end;
+		extraSql = 'AND status IN (4, 6)';
+	} else if (key === 'month-valid') {
+		var mrV = monthRange(ym);
+		fields.dateRange_type = '面试日期';
+		fields.dateRange = mrV.start + sep + mrV.end;
+		extraSql = 'AND status IN (2, 3, 4, 5, 6)';
+	} else if (key === 'month-arrived') {
+		var mrA = monthRange(ym);
+		fields.dateRange_type = '面试日期';
+		fields.dateRange = mrA.start + sep + mrA.end;
+	} else if (key === 'day-waiting') {
+		fields.status = '0';
+		fields.is_attend = '1';
+	} else if (key === 'day-interviewed') {
+		if (!day) return null;
+		fields.dateRange_type = '面试日期';
+		fields.dateRange = day + sep + day;
+	} else if (key === 'day-valid') {
+		if (!day) return null;
+		fields.dateRange_type = '面试日期';
+		fields.dateRange = day + sep + day;
+		extraSql = 'AND status IN (2, 3, 4, 5, 6)';
+	} else if (key === 'day-invalid') {
+		if (!day) return null;
+		fields.dateRange_type = '面试日期';
+		fields.dateRange = day + sep + day;
+		fields.status = '-1';
+	} else {
+		return null;
+	}
+	return { cardKey: key, fields: fields, extraSql: extraSql };
+}
+
+function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaultSort) {
+	var text = String(raw == null ? '' : raw);
+	if (!text) return text;
+	var orderVal = String(defaultOrderBy == null || defaultOrderBy === '' ? 'modify_time desc' : defaultOrderBy).trim();
+	var sqlAddon = String(extraSql == null ? '' : extraSql).trim();
+	var trimmed = text.trim();
+	if (trimmed.charAt(0) === '{' && trimmed.charAt(trimmed.length - 1) === '}') {
+		try {
+			var obj = JSON.parse(trimmed);
+			if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return text;
+			var hasJsonListKey = Object.prototype.hasOwnProperty.call(obj, 'req.synDataSource')
+				|| Object.prototype.hasOwnProperty.call(obj, 'req.attachFilterSql')
+				|| Object.prototype.hasOwnProperty.call(obj, 'req.orderBy')
+				|| Object.prototype.hasOwnProperty.call(obj, 'req.data_json')
+				|| Object.prototype.hasOwnProperty.call(obj, 'req.pager.sortField');
+			if (!hasJsonListKey) return text;
+			var jsonChanged = false;
+			var curJsonSort = String(obj['req.pager.sortField'] == null ? '' : obj['req.pager.sortField']).trim();
+			var curJsonOrder = String(obj['req.orderBy'] == null ? '' : obj['req.orderBy']).trim();
+			if (forceDefaultSort && curJsonSort) {
+				obj['req.pager.sortField'] = '';
+				curJsonSort = '';
+				jsonChanged = true;
+			}
+			if (orderVal && !curJsonSort && (forceDefaultSort || !curJsonOrder)) {
+				if (obj['req.orderBy'] !== orderVal) {
+					obj['req.orderBy'] = orderVal;
+					jsonChanged = true;
+				}
+			}
+			if (sqlAddon && Object.prototype.hasOwnProperty.call(obj, 'req.attachFilterSql')) {
+				var origJsonSql = String(obj['req.attachFilterSql'] == null ? '' : obj['req.attachFilterSql']).trim();
+				if (origJsonSql.indexOf(sqlAddon) < 0) {
+					obj['req.attachFilterSql'] = origJsonSql
+						? (origJsonSql + ' ' + sqlAddon)
+						: sqlAddon.replace(/^AND\s+/i, '');
+					jsonChanged = true;
+				}
+			}
+			return jsonChanged ? JSON.stringify(obj) : text;
+		} catch (e) {
+			return text;
+		}
+	}
+	var hashIdx = text.indexOf('#');
+	var hashPart = hashIdx >= 0 ? text.slice(hashIdx) : '';
+	var mainText = hashIdx >= 0 ? text.slice(0, hashIdx) : text;
+	var qIdx = mainText.indexOf('?');
+	var hasQ = qIdx >= 0;
+	var prefix = hasQ ? mainText.slice(0, qIdx + 1) : '';
+	var query = hasQ ? mainText.slice(qIdx + 1) : mainText;
+	if (!query) return text;
+
+	var decodePart = function (s) {
+		try { return decodeURIComponent(String(s).replace(/\+/g, ' ')); } catch (e) { return String(s); }
+	};
+	var pairs = query.split('&');
+	var items = [];
+	var orderIdx = -1;
+	var sortFieldIdx = -1;
+	var attachIdx = -1;
+	var hasListKey = false;
+	for (var i = 0; i < pairs.length; i += 1) {
+		var seg = pairs[i];
+		var eq = seg.indexOf('=');
+		var rawK = eq >= 0 ? seg.slice(0, eq) : seg;
+		var rawV = eq >= 0 ? seg.slice(eq + 1) : '';
+		var k = decodePart(rawK);
+		var v = decodePart(rawV);
+		if (k === 'req.orderBy') orderIdx = i;
+		else if (k === 'req.pager.sortField') sortFieldIdx = i;
+		else if (k === 'req.attachFilterSql') attachIdx = i;
+		if (k === 'req.synDataSource' || k === 'req.attachFilterSql' || k === 'req.orderBy' || k === 'req.data_json' || k === 'req.pager.sortField') {
+			hasListKey = true;
+		}
+		items.push({ rawK: rawK, rawV: rawV, k: k, v: v, hasEq: eq >= 0, dirty: false });
+	}
+	if (!hasListKey) return text;
+
+	var changed = false;
+	var curSortField = sortFieldIdx >= 0 ? String(items[sortFieldIdx].v || '').trim() : '';
+	var curOrderBy = orderIdx >= 0 ? String(items[orderIdx].v || '').trim() : '';
+	if (forceDefaultSort && sortFieldIdx >= 0 && curSortField) {
+		items[sortFieldIdx].v = '';
+		items[sortFieldIdx].dirty = true;
+		curSortField = '';
+		changed = true;
+	}
+	if (orderVal && !curSortField && (forceDefaultSort || !curOrderBy)) {
+		if (orderIdx >= 0) {
+			if (items[orderIdx].v !== orderVal) {
+				items[orderIdx].v = orderVal;
+				items[orderIdx].dirty = true;
+				changed = true;
+			}
+		} else {
+			items.push({ rawK: 'req.orderBy', rawV: '', k: 'req.orderBy', v: orderVal, hasEq: true, dirty: true });
+			changed = true;
+		}
+	}
+	if (sqlAddon && attachIdx >= 0) {
+		var origSql = String(items[attachIdx].v || '').trim();
+		if (origSql.indexOf(sqlAddon) < 0) {
+			var mergedSql = origSql
+				? (origSql + ' ' + sqlAddon)
+				: sqlAddon.replace(/^AND\s+/i, '');
+			items[attachIdx].v = mergedSql;
+			items[attachIdx].dirty = true;
+			changed = true;
+		}
+	}
+	if (!changed) return text;
+
+	var outPairs = [];
+	for (var j = 0; j < items.length; j += 1) {
+		var it = items[j];
+		if (!it.dirty) {
+			outPairs.push(it.hasEq ? (it.rawK + '=' + it.rawV) : it.rawK);
+		} else {
+			outPairs.push(encodeURIComponent(it.k) + '=' + encodeURIComponent(it.v));
+		}
+	}
+	return prefix + outPairs.join('&') + hashPart;
+}
+
 	/* ==================================================================
 	 * 01 env/net —— 对外提供：siteOrigin · toAbsUrl · xhrFallback · siteFetch
 	 * ================================================================== */
@@ -1431,6 +1689,7 @@ function formatNumberCopyText(row, mode) {
 		return new Promise(function (resolve, reject) {
 			try {
 				var xhr = new XMLHttpRequest();
+				xhr.__dshInternal = true;
 				xhr.open(method, absUrl, true);
 				if (o.credentials === 'include' || o.credentials === 'same-origin') {
 					xhr.withCredentials = true;
@@ -1672,6 +1931,43 @@ function formatNumberCopyText(row, mode) {
 			}
 			return false;
 		}
+	}
+
+	function showAutoCopyBanner(fullCode, shortCode, copied) {
+		var d = topDoc();
+		if (!d || !d.body || typeof d.createElement !== 'function') return;
+		var old = byId(d, 'dsh-auto-copy-toast');
+		if (old && old.parentNode) old.parentNode.removeChild(old);
+		var bar = d.createElement('div');
+		bar.id = 'dsh-auto-copy-toast';
+		bar.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;'
+			+ 'display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;'
+			+ 'font:600 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;'
+			+ 'box-shadow:0 8px 24px rgba(15,23,42,.18);'
+			+ (copied
+				? 'background:#ecfdf5;color:#047857;border:1px solid #6ee7b7;'
+				: 'background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd;cursor:pointer;');
+		bar.textContent = copied
+			? ('已新增 ' + fullCode + ' · 已复制序号 ' + shortCode)
+			: ('已新增 ' + fullCode + ' · 点此复制 ' + shortCode);
+		if (!copied) {
+			bar.addEventListener('click', function () {
+				if (copyTextFallback(shortCode)) {
+					bar.style.background = '#ecfdf5';
+					bar.style.color = '#047857';
+					bar.style.borderColor = '#6ee7b7';
+					bar.style.cursor = 'default';
+					bar.textContent = '已复制序号 ' + shortCode;
+					window.setTimeout(function () {
+						if (bar.parentNode) bar.parentNode.removeChild(bar);
+					}, 1400);
+				}
+			});
+		}
+		d.body.appendChild(bar);
+		window.setTimeout(function () {
+			if (bar.parentNode) bar.parentNode.removeChild(bar);
+		}, copied ? 2800 : 12000);
 	}
 
 	/* ==================================================================
@@ -2476,6 +2772,90 @@ function formatNumberCopyText(row, mode) {
 		return fallback;
 	}
 
+	var applyingCardFilter = false;
+	var activeDashboardCardKey = '';
+
+	function setListCardExtraSql(extraSql, forceDefaultSortOnce) {
+		var sqlStr = String(extraSql == null ? '' : extraSql).trim();
+		runInPage('(function(sql,forceSort){try{'
+			+ 'window.__dshListOrderHook=true;'
+			+ 'window.__dshCardExtraSql=sql;'
+			+ 'if(forceSort){window.__dshForceDefaultSortOnce=true;}'
+			+ '}catch(e){}})(' + JSON.stringify(sqlStr) + ',' + (forceDefaultSortOnce ? 'true' : 'false') + ');');
+	}
+
+	function notifyParentCardFilterCleared() {
+		if (!isSplitListEmbed()) return;
+		try {
+			if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
+				window.parent.postMessage({ type: 'dsh-split-list-card-cleared' }, window.location.origin);
+			}
+		} catch (e) { /* ignore */ }
+	}
+
+	function clearCardFilterState(notifyParent, forceDefaultSortOnce) {
+		var hadCard = Boolean(activeDashboardCardKey);
+		activeDashboardCardKey = '';
+		setListCardExtraSql('', Boolean(forceDefaultSortOnce));
+		if (notifyParent && hadCard) notifyParentCardFilterCleared();
+	}
+
+	function applyDashboardCardFilter(spec) {
+		if (!spec || !spec.fields) return false;
+		var form = byId(document, 'search_form_PageList');
+		if (!form) return false;
+		activeDashboardCardKey = String(spec.cardKey || '');
+		setListCardExtraSql(spec.extraSql || '', true);
+		applyingCardFilter = true;
+		try {
+			applyListFilterValues(spec.fields, '');
+		} finally {
+			window.setTimeout(function () { applyingCardFilter = false; }, 0);
+		}
+		return true;
+	}
+
+	function bindDashboardCardMessageBridge() {
+		if (window.__dshCardMsgBridgeBound) return;
+		window.__dshCardMsgBridgeBound = true;
+		var searchBtn = byId(document, 'search_btn_PageList');
+		if (searchBtn && !searchBtn.__dshCardClearBound) {
+			searchBtn.__dshCardClearBound = true;
+			searchBtn.addEventListener('click', function () {
+				if (applyingCardFilter) return;
+				clearCardFilterState(true, false);
+			}, true);
+		}
+		if (!isSplitListEmbed()) return;
+		window.addEventListener('message', function (ev) {
+			if (!ev || ev.origin !== window.location.origin) return;
+			var data = ev.data;
+			if (!data || typeof data !== 'object') return;
+			if (data.type === 'dsh-dash-card-filter') {
+				applyDashboardCardFilter(data);
+			}
+		});
+		try {
+			if (window.parent && window.parent !== window && typeof window.parent.postMessage === 'function') {
+				window.parent.postMessage({ type: 'dsh-split-list-ready' }, window.location.origin);
+			}
+		} catch (e) { /* ignore */ }
+	}
+
+	function ensureDefaultSortInitialReload() {
+		if (window.__dshDefaultSortInitChecked) return;
+		window.__dshDefaultSortInitChecked = true;
+		window.setTimeout(function () {
+			if (activeDashboardCardKey) return;
+			runInPage('(function(){try{'
+				+ 'window.__dshListOrderHook=true;'
+				+ 'if(window.__dshListDefaultSortSeen)return;'
+				+ 'var btn=document.getElementById("search_btn_PageList");'
+				+ 'if(btn&&typeof btn.click==="function"&&!btn.disabled){btn.click();}'
+				+ '}catch(e){}})();');
+		}, 350);
+	}
+
 	function applyListFilterValues(fields, activeBtnId) {
 		var form = byId(document, 'search_form_PageList');
 		var searchBtn = byId(document, 'search_btn_PageList');
@@ -2562,6 +2942,7 @@ function formatNumberCopyText(row, mode) {
 				if (e && e.preventDefault) e.preventDefault();
 				if (e && e.stopPropagation) e.stopPropagation();
 				if (presetKey === 'reset' && clearListRowHighlights()) return;
+				clearCardFilterState(true, true);
 				var fields = buildQuickFilterPreset(presetKey, new Date(), {
 					rangeSep: ' ~ ',
 					waitingStatus: resolveSelectOptionValue(form, 'status', '等待面试', '0'),
@@ -2968,6 +3349,8 @@ function formatNumberCopyText(row, mode) {
 		syncNumCopyModeUi();
 		bindSearchEnter();
 		bindListCellCopy();
+		bindDashboardCardMessageBridge();
+		ensureDefaultSortInitialReload();
 		applyListTableColumns();
 		fitListTableHeight();
 		if (!window.__dshListResizeBound) {
@@ -3341,6 +3724,50 @@ function formatNumberCopyText(row, mode) {
 		stopWatchers(doc);
 	}
 
+	/** 监听新增表单 `PostAction` 提交成功事件，立即把筛选线索交给顶层窗口速查并自动复制仅序号。 */
+	function installPostCreateHook(doc) {
+		if (!doc || doc.__dshPostCreateHooked) return;
+		var path = doc.location && doc.location.pathname ? String(doc.location.pathname) : '';
+		if (path.indexOf('Yaoyue/Post') < 0 && !byId(doc, 'post_submit_post')) return;
+		doc.__dshPostCreateHooked = true;
+		doc.addEventListener('dsh-wx-post-created', function (ev) {
+			var criteria = parsePostCreatePayload(ev && ev.detail);
+			if (!criteria) return;
+			if (!readHomeAutoCopy()) return;
+			if (isTopFrame()) {
+				fetchCreatedEntryAndAutoCopy(criteria);
+				return;
+			}
+			try {
+				if (window.top && typeof window.top.postMessage === 'function') {
+					window.top.postMessage('__dsh_wx_msg__:' + JSON.stringify({
+						type: 'dsh-wx-post-created',
+						criteria: criteria,
+					}), '*');
+					return;
+				}
+			} catch (e) { /* fallback */ }
+			fetchCreatedEntryAndAutoCopy(criteria);
+		});
+		runInDoc(doc, '(function(){try{'
+			+ 'if(window.__dshPostXhrHooked)return;window.__dshPostXhrHooked=true;'
+			+ 'var xo=XMLHttpRequest.prototype.open,xs=XMLHttpRequest.prototype.send;'
+			+ 'XMLHttpRequest.prototype.open=function(m,u){this.__dshPostU=String(u||"");return xo.apply(this,arguments);};'
+			+ 'XMLHttpRequest.prototype.send=function(b){'
+			+ 'var u=String(this.__dshPostU||"");'
+			+ 'if(u.indexOf("/Basic/ComponentAction/Post")>=0&&u.indexOf("PostAction")>=0){'
+			+ 'var bodyStr=typeof b==="string"?b:"";'
+			+ 'this.addEventListener("load",function(){try{'
+			+ 'if(this.status!==200)return;'
+			+ 'var j=JSON.parse(this.responseText||"{}");'
+			+ 'if(j&&j.code===0){document.dispatchEvent(new CustomEvent("dsh-wx-post-created",{detail:bodyStr}));}'
+			+ '}catch(e){}});'
+			+ '}'
+			+ 'return xs.apply(this,arguments);'
+			+ '};'
+			+ '}catch(e){}})();');
+	}
+
 	/* ==================================================================
 	 * 07 clip —— 对外提供：panel · runClip · begin（工作台联动 / 手动粘贴填入）
 	 * ================================================================== */
@@ -3673,6 +4100,7 @@ function formatNumberCopyText(row, mode) {
 	var HOME_POST_KEY = 'wx-invite-helper-post';
 	var HOME_CHART_LABELS_KEY = 'wx-invite-helper-home-chart-labels';
 	var HOME_SPLIT_KEY = 'wx-invite-helper-home-split';
+	var HOME_AUTO_COPY_KEY = 'wx-invite-helper-auto-copy';
 	var HOME_SPLIT_RATIO_KEY = 'wx-invite-helper-home-split-ratio';
 	var HOME_CROSS_LOG_CACHE_KEY = 'wx-invite-helper-cross-log-cache';
 	var HOME_DETAIL_SNAP_KEY = 'wx-invite-helper-detail-snap';
@@ -3686,6 +4114,15 @@ function formatNumberCopyText(row, mode) {
 
 	function saveHomeSplit(on) {
 		lsSet(HOME_SPLIT_KEY, on ? '1' : '0');
+		return !!on;
+	}
+
+	function readHomeAutoCopy() {
+		return lsGet(HOME_AUTO_COPY_KEY, null) !== '0';
+	}
+
+	function saveHomeAutoCopy(on) {
+		lsSet(HOME_AUTO_COPY_KEY, on ? '1' : '0');
 		return !!on;
 	}
 
@@ -3739,6 +4176,11 @@ function formatNumberCopyText(row, mode) {
 			+ 'window.__dshBatchMode=Boolean(window.__dshBatchMode);'
 			+ 'window.__dshBatchCaptured=window.__dshBatchCaptured||null;'
 			+ 'window.__dshSniffEnabled=Boolean(window.__dshSniffEnabled);'
+			+ 'window.__dshListOrderHook=Boolean(window.__dshListOrderHook);'
+			+ 'window.__dshCardExtraSql=String(window.__dshCardExtraSql||"");'
+			+ 'window.__dshForceDefaultSortOnce=Boolean(window.__dshForceDefaultSortOnce);'
+			+ 'window.__dshListDefaultSortSeen=Boolean(window.__dshListDefaultSortSeen);'
+			+ rewriteListDataRequestParams.toString() + ';'
 			+ 'function saveFromUrl(u){try{'
 			+ 'if(!window.__dshSniffEnabled)return;'
 			+ 'var s=String(u||"");if(s.indexOf("/Basic/Component/ListData")<0)return;'
@@ -3761,12 +4203,30 @@ function formatNumberCopyText(row, mode) {
 			+ '}'
 			+ 'if(typeof XMLHttpRequest!=="undefined"&&XMLHttpRequest.prototype){'
 			+ 'var op=XMLHttpRequest.prototype.open,sr=XMLHttpRequest.prototype.setRequestHeader,sd=XMLHttpRequest.prototype.send;'
-			+ 'XMLHttpRequest.prototype.open=function(m,u){this.__dshM=m;this.__dshU=u;this.__dshH={};saveFromUrl(u);return op.apply(this,arguments);};'
+			+ 'XMLHttpRequest.prototype.open=function(m,u){'
+			+ 'this.__dshM=m;this.__dshU=u;this.__dshH={};saveFromUrl(u);'
+			+ 'this.__dshForceSort=false;'
+			+ 'if(!this.__dshInternal&&window.__dshListOrderHook&&u&&String(u).indexOf("/Basic/Component/ListData")>=0){'
+			+ 'var forceSort=Boolean(window.__dshForceDefaultSortOnce);'
+			+ 'this.__dshForceSort=forceSort;'
+			+ 'var nextU=rewriteListDataRequestParams(String(u),window.__dshCardExtraSql||"","modify_time desc",forceSort);'
+			+ 'if(nextU!==String(u)){arguments[1]=nextU;this.__dshU=nextU;}'
+			+ 'window.__dshListDefaultSortSeen=true;'
+			+ '}'
+			+ 'return op.apply(this,arguments);};'
 			+ 'XMLHttpRequest.prototype.setRequestHeader=function(k,v){if(this.__dshH)this.__dshH[k]=v;return sr.apply(this,arguments);};'
 			+ 'XMLHttpRequest.prototype.send=function(body){'
 			+ 'if(window.__dshBatchMode&&this.__dshU&&String(this.__dshU).indexOf("ListData")<0){'
 			+ 'emitCap({method:String(this.__dshM||"POST"),url:String(this.__dshU),headers:this.__dshH||{},body:body==null?undefined:String(body)});'
 			+ 'return;}'
+			+ 'if(!this.__dshInternal&&window.__dshListOrderHook&&this.__dshU&&String(this.__dshU).indexOf("/Basic/Component/ListData")>=0){'
+			+ 'if(typeof body==="string"&&body){'
+			+ 'var nextB=rewriteListDataRequestParams(body,window.__dshCardExtraSql||"","modify_time desc",Boolean(this.__dshForceSort));'
+			+ 'if(nextB!==body){arguments[0]=nextB;}'
+			+ '}'
+			+ 'if(this.__dshForceSort){window.__dshForceDefaultSortOnce=false;this.__dshForceSort=false;}'
+			+ 'window.__dshListDefaultSortSeen=true;'
+			+ '}'
 			+ 'return sd.apply(this,arguments);};'
 			+ '}'
 			+ 'if(typeof window.fetch==="function"){'
@@ -3789,6 +4249,7 @@ function formatNumberCopyText(row, mode) {
 		if (path.indexOf('Yaoyue/List') < 0) return;
 		installPageNetHook();
 		runInPage('(function(){'
+			+ 'window.__dshListOrderHook=true;'
 			+ 'if(window.__dshWxSniffed)return;window.__dshWxSniffed=true;'
 			+ 'window.__dshSniffEnabled=true;'
 			+ 'function saveFormSnapshot(){try{'
@@ -4249,6 +4710,34 @@ function formatNumberCopyText(row, mode) {
 		});
 	}
 
+	/** 新增条目成功后速查最新记录并自动复制「仅序号」（2612-225 → 225），超时受手势限制时退回可点击提示条。 */
+	function fetchCreatedEntryAndAutoCopy(criteria) {
+		if (!criteria || !readHomeAutoCopy()) return Promise.resolve(false);
+		var kw = String(criteria.wechat_username || criteria.boss_username || criteria.wechat_user_id || '').trim();
+		var orgId = String(criteria.organize_id || '').trim();
+		return resolveListMeta().then(function (meta) {
+			var spec = { organizeId: orgId, keywords: kw };
+			return queryListPage(meta, spec, 1, 5).then(function (res) {
+				var row = pickNewestCreatedRow(res && res.rows, criteria);
+				if (!row && kw) {
+					return queryListPage(meta, { organizeId: orgId }, 1, 5).then(function (res2) {
+						return pickNewestCreatedRow(res2 && res2.rows, criteria);
+					});
+				}
+				return row;
+			});
+		}).then(function (row) {
+			if (!row || !row.number_code) return false;
+			var shortCode = formatNumberCopyText(row, 'only');
+			if (!shortCode) return false;
+			var copied = copyTextFallback(shortCode);
+			showAutoCopyBanner(row.number_code, shortCode, copied);
+			return copied;
+		}).catch(function () {
+			return false;
+		});
+	}
+
 	/* ==================================================================
 	 * 08b dash-ui —— 仪表盘界面层：样式 · 状态与汇总调度 · 双折线图 · 分屏拖拽 · 主页挂载与弹窗
 	 * ================================================================== */
@@ -4306,6 +4795,13 @@ function formatNumberCopyText(row, mode) {
 			+ '@media (max-width:780px){#dsh-home-root .dsh-grid-3,#dsh-home-root .dsh-grid-2,#dsh-home-root .dsh-grid-month{grid-template-columns:1fr}#dsh-home-root .dsh-grid-4{grid-template-columns:repeat(2,minmax(150px,1fr))}}'
 			+ '@media (max-width:520px){#dsh-home-root .dsh-grid-4{grid-template-columns:1fr}}'
 			+ '#dsh-home-root .dsh-card{position:relative;overflow:visible;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:14px 16px}'
+			+ '#dsh-home-root .dsh-card[data-dsh-card]{cursor:pointer;transition:transform .14s ease,box-shadow .16s ease,border-color .16s ease}'
+			+ '#dsh-home-root .dsh-card[data-dsh-card]:hover{transform:translateY(-1px);box-shadow:0 6px 16px -6px rgba(15,23,42,.18);border-color:#93c5fd}'
+			+ '#dsh-home-root .dsh-card[data-dsh-card]:active{transform:translateY(0)}'
+			+ '#dsh-home-root .dsh-card.is-card-active{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.22),0 8px 18px -8px rgba(37,99,235,.32)}'
+			+ '#dsh-home-root .dsh-card.green.is-card-active{border-color:#059669;box-shadow:0 0 0 2px rgba(5,150,105,.22),0 8px 18px -8px rgba(5,150,105,.3)}'
+			+ '#dsh-home-root .dsh-card.red.is-card-active{border-color:#dc2626;box-shadow:0 0 0 2px rgba(220,38,38,.22),0 8px 18px -8px rgba(220,38,38,.3)}'
+			+ '#dsh-home-root .dsh-card.purple.is-card-active{border-color:#7c3aed;box-shadow:0 0 0 2px rgba(124,58,237,.22),0 8px 18px -8px rgba(124,58,237,.3)}'
 			+ '#dsh-home-root .dsh-rate-art{position:absolute;top:-15px;right:10px;z-index:3;pointer-events:none;display:inline-flex;align-items:baseline;gap:4px;padding:2px 10px 3px;border-radius:999px;background:rgba(255,255,255,.94);border:1px solid rgba(15,23,42,.08);box-shadow:0 6px 16px rgba(15,23,42,.12);transform:rotate(-4deg);transform-origin:right center}'
 			+ '#dsh-home-root .dsh-rate-art-lbl{font-size:11px;font-weight:700;letter-spacing:.08em;color:#475569;font-style:normal}'
 			+ '#dsh-home-root .dsh-rate-art-val{font-family:Georgia,"Times New Roman","Songti SC",serif;font-size:24px;font-weight:900;font-style:italic;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}'
@@ -4334,6 +4830,10 @@ function formatNumberCopyText(row, mode) {
 			+ '#dsh-home-root .dsh-chart-keys .dsh-btn{padding:2px 9px;font-size:11px;line-height:1.3}'
 			+ '#dsh-home-root .dsh-chart-keys .dsh-btn.is-active{background:linear-gradient(180deg,#eff6ff 0%,#dbeafe 100%);color:#1d4ed8;border-color:rgba(37,99,235,.24);box-shadow:inset 0 1px 0 rgba(255,255,255,.88),0 1px 2px rgba(15,23,42,.04)}'
 			+ '#dsh-home-root .dsh-chart-keys .dsh-btn.is-active:hover:not(:disabled){color:#1e40af;border-color:rgba(37,99,235,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 4px 10px -2px rgba(37,99,235,.24)}'
+			+ '#dsh-home-root .dsh-auto-switch{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;border:1px solid #d1d5db;background:#f3f4f6;color:#6b7280;font-size:11px;font-weight:700;letter-spacing:.03em;cursor:pointer;transition:all .15s ease;line-height:1.2}'
+			+ '#dsh-home-root .dsh-auto-switch-dot{width:8px;height:8px;border-radius:999px;background:#9ca3af;transition:background .15s ease}'
+			+ '#dsh-home-root .dsh-auto-switch.is-on{background:#ecfdf5;border-color:#6ee7b7;color:#047857}'
+			+ '#dsh-home-root .dsh-auto-switch.is-on .dsh-auto-switch-dot{background:#10b981}'
 			+ '#dsh-home-root .dsh-chart-num{font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;pointer-events:none}'
 			+ '#dsh-home-root .dsh-chart-num.effect{fill:#1d4ed8}'
 			+ '#dsh-home-root .dsh-chart-num.daily{fill:#3b82f6}'
@@ -5301,8 +5801,17 @@ function formatNumberCopyText(row, mode) {
 			(kids || []).forEach(function (kid) { if (kid) node.appendChild(kid); });
 			return node;
 		};
-		var mkCard = function (extraCls, label, valId, footText, footId) {
-			return h('div', { className: 'dsh-card' + (extraCls ? (' ' + extraCls) : '') }, [
+		var cardAttrs = function (extraCls, cardKey) {
+			var cls = 'dsh-card' + (extraCls ? (' ' + extraCls) : '');
+			var attrs = { className: cls };
+			if (splitList && cardKey) {
+				attrs['data-dsh-card'] = cardKey;
+				attrs.title = '点击在右侧列表查看对应条目（按修改时间倒序）';
+			}
+			return attrs;
+		};
+		var mkCard = function (extraCls, label, valId, footText, footId, cardKey) {
+			return h('div', cardAttrs(extraCls, cardKey), [
 				h('div', { className: 'dsh-card-label', text: label }),
 				h('div', { className: 'dsh-card-val', id: valId, text: '—' }),
 				h('div', { className: 'dsh-card-foot', id: footId || '', text: footText }),
@@ -5344,6 +5853,17 @@ function formatNumberCopyText(row, mode) {
 			title: '拉取整月明细与跨月核对，补全 5 项有效公式与折线图，并自动复制分社区月报（可直接粘贴到 Excel / 腾讯表格，含总计行；二次点击秒读缓存并复制，按住 Shift 点击强制重拉）',
 			text: '明细',
 		});
+		var autoCopyOn = readHomeAutoCopy();
+		var autoCopyBtn = h('button', {
+			type: 'button',
+			id: 'dsh-hm-auto-copy',
+			className: 'dsh-auto-switch' + (autoCopyOn ? ' is-on' : ''),
+			title: '新增条目后自动复制',
+			'aria-pressed': autoCopyOn ? 'true' : 'false',
+		}, [
+			h('span', { className: 'dsh-auto-switch-dot' }),
+			h('span', { text: 'AUTO' }),
+		]);
 		var dayTodayBtn = h('button', { type: 'button', className: 'dsh-btn', id: 'dsh-hm-day-today', text: '今天' });
 		var dayYestBtn = h('button', { type: 'button', className: 'dsh-btn', id: 'dsh-hm-day-yest', text: '昨天' });
 		var dayBeforeBtn = h('button', { type: 'button', className: 'dsh-btn', id: 'dsh-hm-day-before', text: '前天' });
@@ -5388,9 +5908,9 @@ function formatNumberCopyText(row, mode) {
 					h('div', { className: 'dsh-ctrl' }, [refDayBtn, refMonthBtn, refTotalBtn]),
 				]),
 				h('div', { className: 'dsh-grid-3' }, [
-					mkCard('', '已培训', 'dsh-hm-total-trained', '状态 = 已培训'),
-					mkCard('', '流失', 'dsh-hm-total-lost', '状态 = 流失'),
-					mkCard('green', '总入职', 'dsh-hm-total-joined', '已培训 + 流失'),
+					mkCard('', '已培训', 'dsh-hm-total-trained', '状态 = 已培训', '', 'total-trained'),
+					mkCard('', '流失', 'dsh-hm-total-lost', '状态 = 流失', '', 'total-lost'),
+					mkCard('green', '总入职', 'dsh-hm-total-joined', '已培训 + 流失', '', 'total-joined'),
 				]),
 			]),
 			h('div', { className: 'dsh-sec' }, [
@@ -5411,7 +5931,7 @@ function formatNumberCopyText(row, mode) {
 					]),
 				]),
 				h('div', { className: 'dsh-grid-month' }, [
-					h('div', { className: 'dsh-card green' }, [
+					h('div', cardAttrs('green', 'month-joined'), [
 						h('div', { className: 'dsh-rate-art green' }, [
 							h('span', { className: 'dsh-rate-art-lbl', text: '入职率' }),
 							h('span', { className: 'dsh-rate-art-val', id: 'dsh-hm-month-join-rate', text: '—' }),
@@ -5420,7 +5940,7 @@ function formatNumberCopyText(row, mode) {
 						h('div', { className: 'dsh-card-val', id: 'dsh-hm-month-joined', text: '—' }),
 						h('div', { className: 'dsh-card-foot', id: 'dsh-hm-month-joined-sub', text: '培训日期：已培训 + 流失' }),
 					]),
-					h('div', { className: 'dsh-card accent' }, [
+					h('div', cardAttrs('accent', 'month-valid'), [
 						h('div', { className: 'dsh-rate-art accent' }, [
 							h('span', { className: 'dsh-rate-art-lbl', text: '有效率' }),
 							h('span', { className: 'dsh-rate-art-val', id: 'dsh-hm-month-valid-rate', text: '—' }),
@@ -5432,7 +5952,7 @@ function formatNumberCopyText(row, mode) {
 						]),
 						h('div', { className: 'dsh-card-foot', id: 'dsh-hm-month-valid-sub', text: '已培训 + 流失 + 等待培训 + 取消培训 + 面试拒绝' }),
 					]),
-					mkCard('', '到面数', 'dsh-hm-month-arrived', '有效 + 无效', 'dsh-hm-month-arrived-sub'),
+					mkCard('', '到面数', 'dsh-hm-month-arrived', '有效 + 无效', 'dsh-hm-month-arrived-sub', 'month-arrived'),
 				]),
 			]),
 			h('div', { className: 'dsh-sec' }, [
@@ -5442,23 +5962,23 @@ function formatNumberCopyText(row, mode) {
 						h('span', { className: 'dsh-sec-sub', text: '可切换日期查看其他天数据' }),
 						h('span', { id: 'dsh-hm-day-status', className: 'dsh-sec-hint', text: '' }),
 					]),
-					h('div', { className: 'dsh-ctrl' }, [h('div', { className: 'dsh-seg' }, [dayTodayBtn, dayYestBtn, dayBeforeBtn]), dayInput]),
+					h('div', { className: 'dsh-ctrl' }, [autoCopyBtn, h('div', { className: 'dsh-seg' }, [dayTodayBtn, dayYestBtn, dayBeforeBtn]), dayInput]),
 				]),
 				h('div', { className: 'dsh-grid-4' }, [
-					h('div', { className: 'dsh-card' }, [
+					h('div', cardAttrs('', 'day-waiting'), [
 						h('div', { className: 'dsh-card-label', text: '等待面试' }),
 						h('div', { className: 'dsh-card-val', id: 'dsh-hm-day-waiting', text: '—' }),
 						h('div', { className: 'dsh-card-foot', text: '状态 = 等待面试 且 是否到面 = 是' }),
 						h('div', { className: 'dsh-card-foot', id: 'dsh-hm-day-waiting-breakdown', text: '地点分布：—' }),
 					]),
-					h('div', { className: 'dsh-card purple' }, [
+					h('div', cardAttrs('purple', 'day-interviewed'), [
 						h('div', { className: 'dsh-card-label', text: '已面试' }),
 						h('div', { className: 'dsh-card-val', id: 'dsh-hm-day-interviewed', text: '—' }),
 						h('div', { className: 'dsh-card-foot', id: 'dsh-hm-day-interviewed-sub', text: '日期筛选 = 面试日期 = ' + dashState.day }),
 						h('div', { className: 'dsh-card-foot', id: 'dsh-hm-day-interviewed-breakdown', text: '状态分布：—' }),
 					]),
-					mkCard('accent', '有效', 'dsh-hm-day-valid', '已培训 / 流失 / 等待培训 / 取消培训 / 面试拒绝', 'dsh-hm-day-valid-sub'),
-					mkCard('red', '无效', 'dsh-hm-day-invalid', '状态 = 无效到面', 'dsh-hm-day-invalid-sub'),
+					mkCard('accent', '有效', 'dsh-hm-day-valid', '已培训 / 流失 / 等待培训 / 取消培训 / 面试拒绝', 'dsh-hm-day-valid-sub', 'day-valid'),
+					mkCard('red', '无效', 'dsh-hm-day-invalid', '状态 = 无效到面', 'dsh-hm-day-invalid-sub', 'day-invalid'),
 				]),
 			]),
 			h('div', { id: 'dsh-hm-chart-wrap', className: 'dsh-chart-area' }, [
@@ -5541,6 +6061,83 @@ function formatNumberCopyText(row, mode) {
 					window.setTimeout(drawDashboardChart, 60);
 				});
 			}
+
+			var splitIframeReady = false;
+			var pendingCardPayload = null;
+			var setActiveCardUi = function (cardKey) {
+				if (!root || !root.querySelectorAll) return;
+				var cards = root.querySelectorAll('.dsh-card[data-dsh-card]');
+				for (var ci = 0; ci < cards.length; ci += 1) {
+					var k = String(cards[ci].getAttribute('data-dsh-card') || '');
+					setClassFlag(cards[ci], 'is-card-active', Boolean(cardKey && k === cardKey));
+				}
+			};
+			var postCardFilterToSplit = function (payload) {
+				if (!payload) return;
+				if (!splitIframeReady || !splitIframe.contentWindow) {
+					pendingCardPayload = payload;
+					return;
+				}
+				try {
+					splitIframe.contentWindow.postMessage(payload, window.location.origin);
+				} catch (e) {
+					pendingCardPayload = payload;
+				}
+			};
+			if (window.__dshSplitMsgHandler) {
+				window.removeEventListener('message', window.__dshSplitMsgHandler);
+			}
+			window.__dshSplitMsgHandler = function (ev) {
+				if (!ev || ev.origin !== window.location.origin) return;
+				if (splitIframe.contentWindow && ev.source !== splitIframe.contentWindow) return;
+				var data = ev.data;
+				if (!data || typeof data !== 'object') return;
+				if (data.type === 'dsh-split-list-ready') {
+					splitIframeReady = true;
+					if (pendingCardPayload) {
+						var queued = pendingCardPayload;
+						pendingCardPayload = null;
+						postCardFilterToSplit(queued);
+					}
+				} else if (data.type === 'dsh-split-list-card-cleared') {
+					setActiveCardUi('');
+				}
+			};
+			window.addEventListener('message', window.__dshSplitMsgHandler);
+
+			root.addEventListener('click', function (ev) {
+				var node = ev && ev.target ? ev.target : null;
+				var cardEl = null;
+				while (node && node !== root) {
+					if (node.getAttribute && node.getAttribute('data-dsh-card')) {
+						cardEl = node;
+						break;
+					}
+					node = node.parentElement || node.parentNode;
+				}
+				if (!cardEl) return;
+				var cardKey = String(cardEl.getAttribute('data-dsh-card') || '').trim();
+				if (!cardKey) return;
+				var spec = buildDashboardCardFilterSpec(cardKey, { month: dashState.month, day: dashState.day });
+				if (!spec) return;
+				if (!splitEnabled) {
+					splitEnabled = saveHomeSplit(true);
+					if (splitToggleBtn) splitToggleBtn.textContent = '取消分屏';
+					setClassFlag(splitWrap, 'is-single', false);
+					if (!splitIframe.getAttribute('src')) {
+						splitIframeReady = false;
+						splitIframe.setAttribute('src', splitIframe.getAttribute('data-src') || (LIST_PAGE_PATH + '?dsh_split=1'));
+					}
+					window.setTimeout(drawDashboardChart, 60);
+				}
+				setActiveCardUi(cardKey);
+				postCardFilterToSplit({
+					type: 'dsh-dash-card-filter',
+					cardKey: spec.cardKey,
+					fields: spec.fields,
+					extraSql: spec.extraSql,
+				});
+			});
 		} else {
 			pane.appendChild(root);
 		}
@@ -5594,6 +6191,12 @@ function formatNumberCopyText(row, mode) {
 				chartReplayBtn.textContent = '停止轨迹 (' + dashState.chartReplayDay + '/' + totalPts + ')';
 				drawDashboardChart(dashState.chartReplayDay);
 			}, 500);
+		});
+
+		autoCopyBtn.addEventListener('click', function () {
+			var next = saveHomeAutoCopy(!readHomeAutoCopy());
+			autoCopyBtn.className = 'dsh-auto-switch' + (next ? ' is-on' : '');
+			autoCopyBtn.setAttribute('aria-pressed', next ? 'true' : 'false');
 		});
 
 		chartNumBtn.addEventListener('click', function () {
@@ -6519,7 +7122,9 @@ function formatNumberCopyText(row, mode) {
 			try {
 				var msg = JSON.parse(raw.slice('__dsh_wx_msg__:'.length));
 				if (msg && msg.type === 'dsh-wx-open-home') openDashboardByShortcut();
-				else if (msg && msg.type === 'dsh-wx-list-action' && (msg.action === 'search' || msg.action === 'add')) {
+				else if (msg && msg.type === 'dsh-wx-post-created' && msg.criteria) {
+					fetchCreatedEntryAndAutoCopy(msg.criteria);
+				} else if (msg && msg.type === 'dsh-wx-list-action' && (msg.action === 'search' || msg.action === 'add')) {
 					triggerListShortcutAction(msg.action);
 				}
 			} catch (e) { /* ignore */ }
@@ -6528,6 +7133,7 @@ function formatNumberCopyText(row, mode) {
 	begin();
 	installListSniffer();
 	setupMultiSelectHooks();
+	installPostCreateHook(document);
 	waitForForm();
 	bindShortcut();
 
