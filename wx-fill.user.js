@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.0.7
+// @version      3.1.0
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.0.7 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.0 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.0.7';
+	var VERSION = '3.1.0';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -1415,10 +1415,10 @@ function parsePostCreatePayload(bodyText) {
 	var jsonStr = raw.slice(idx + prefix.length);
 	var ampIdx = jsonStr.indexOf('&');
 	if (ampIdx >= 0) jsonStr = jsonStr.slice(0, ampIdx);
-	jsonStr = jsonStr.replace(/﹠/g, '&');
 	if (jsonStr.indexOf('%7B') === 0 || jsonStr.indexOf('%7b') === 0) {
 		try { jsonStr = decodeURIComponent(jsonStr); } catch (e) { /* keep raw */ }
 	}
+	jsonStr = jsonStr.replace(/﹠/g, '&');
 	try {
 		var obj = JSON.parse(jsonStr);
 		if (!obj || typeof obj !== 'object') return null;
@@ -1785,6 +1785,241 @@ function listRowToneOfStatus(statusText) {
 	if (t === '面试拒绝') return 'yellow';
 	if (t === '不符合邀约' || t.indexOf('无效') >= 0) return 'red';
 	return '';
+}
+
+function parsePostFormMetaFromHtml(html) {
+	var s = String(html || '');
+	var decodeEnt = function (v) {
+		return String(v || '')
+			.replace(/&amp;/g, '&')
+			.replace(/&quot;/g, '"')
+			.replace(/&#39;/g, "'")
+			.replace(/&lt;/g, '<')
+			.replace(/&gt;/g, '>')
+			.replace(/&nbsp;/g, ' ');
+	};
+	var extractOptions = function (fieldName) {
+		var reSel = new RegExp('<select\\b[^>]*\\bname\\s*=\\s*["\']?' + fieldName + '["\']?[^>]*>([\\s\\S]*?)<\\/select>', 'i');
+		var m = reSel.exec(s);
+		if (!m) return [];
+		var body = m[1] || '';
+		var out = [];
+		var seen = {};
+		var reOpt = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
+		var om;
+		while ((om = reOpt.exec(body))) {
+			var attrs = om[1] || '';
+			var valM = /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+			var rawLabel = decodeEnt(String(om[2] || '').replace(/<[^>]+>/g, '')).trim();
+			var val = valM ? decodeEnt(valM[1] != null ? valM[1] : (valM[2] != null ? valM[2] : valM[3])).trim() : rawLabel;
+			if (!val || seen[val]) continue;
+			if (rawLabel === '请选择' || rawLabel === '全部') continue;
+			seen[val] = true;
+			out.push({ value: val, label: rawLabel || val });
+		}
+		return out;
+	};
+	var extractActionUrl = function (actionName, fallbackSource) {
+		var re = new RegExp('/Basic/ComponentAction/Post\\?[^"\'\\s<>)]*' + actionName + '[^"\'\\s<>)]*', 'i');
+		var m = re.exec(s);
+		if (m && m[0]) return decodeEnt(m[0]);
+		return '/Basic/ComponentAction/Post?req.synDataSource=' + encodeURIComponent(fallbackSource);
+	};
+	return {
+		bases: extractOptions('jd_user_sn'),
+		channels: extractOptions('zp_channel'),
+		posts: extractOptions('post'),
+		genders: extractOptions('gender'),
+		postActionUrl: extractActionUrl('PostAction', 'PostAction,ViewPage.Project.PageFactory+Xianxiazp+YaoYuePost,ViewPage.Project,Version=1.0.0.0,Culture=neutral,PublicKeyToken=null'),
+		orgActionUrl: extractActionUrl('GetOragination', 'GetOragination,ViewPage.Project.PageFactory+Xianxiazp+YaoYuePost,ViewPage.Project,Version=1.0.0.0,Culture=neutral,PublicKeyToken=null'),
+	};
+}
+
+function normalizeQuickFillDraft(input, defaults) {
+	var src = input && typeof input === 'object' ? input : {};
+	var def = defaults && typeof defaults === 'object' ? defaults : {};
+	var trim = function (v) { return String(v == null ? '' : v).trim(); };
+	var dateMode = trim(src.dateMode) === 'fixed' ? 'fixed' : 'auto';
+	var targetDate = trim(src.targetDate).slice(0, 10);
+	var draft = {
+		jd_user_sn: trim(src.jd_user_sn),
+		organize_id: trim(src.organize_id),
+		baseName: trim(src.baseName),
+		communityName: trim(src.communityName),
+		zp_channel: trim(src.zp_channel || def.zp_channel || '1'),
+		post: trim(src.post != null ? src.post : (def.post != null ? def.post : '')),
+		gender: trim(src.gender || def.gender || '男'),
+		wechat_username: trim(src.wechat_username),
+		wechat_user_id: trim(src.wechat_user_id),
+		boss_username: trim(src.boss_username),
+		dateMode: dateMode,
+		targetDate: dateMode === 'fixed' ? targetDate : '',
+	};
+	if (!draft.jd_user_sn) return { ok: false, draft: draft, error: '请先选择基地' };
+	if (!draft.organize_id) return { ok: false, draft: draft, error: '请先选择社区' };
+	if (!draft.wechat_username && !draft.wechat_user_id && !draft.boss_username) {
+		return { ok: false, draft: draft, error: '微信名、微信号、BOSS 名称至少填写一项' };
+	}
+	if (draft.dateMode === 'fixed' && !/^\d{4}-\d{2}-\d{2}$/.test(draft.targetDate)) {
+		return { ok: false, draft: draft, error: '指定日期格式不正确（需 YYYY-MM-DD）' };
+	}
+	return { ok: true, draft: draft, error: '' };
+}
+
+function parseQuickFillJsonInput(text) {
+	var clip = clipOf(text);
+	if (!clip) return null;
+	var p = clip.payload || {};
+	var n = clip.names || {};
+	var trim = function (v) { return String(v == null ? '' : v).trim(); };
+	var targetDate = trim(p.yy_interview_date).slice(0, 10);
+	return {
+		jd_user_sn: trim(p.jd_user_sn),
+		organize_id: trim(p.organize_id),
+		baseName: trim(n.base),
+		communityName: trim(n.community),
+		zp_channel: trim(p.zp_channel || '1'),
+		post: trim(p.post),
+		gender: trim(p.gender || '男'),
+		wechat_username: trim(p.wechat_username),
+		wechat_user_id: trim(p.wechat_user_id),
+		boss_username: trim(p.boss_username),
+		dateMode: 'auto',
+		targetDate: /^\d{4}-\d{2}-\d{2}$/.test(targetDate) ? targetDate : '',
+	};
+}
+
+function buildPostActionBody(draft, slot, cDate) {
+	var d = draft && typeof draft === 'object' ? draft : {};
+	var s = slot && typeof slot === 'object' ? slot : {};
+	var trim = function (v) { return String(v == null ? '' : v).trim(); };
+	var payload = {
+		id: '0',
+		status: '',
+		c_date: trim(cDate),
+		jd_user_sn: trim(d.jd_user_sn),
+		organize_id: trim(d.organize_id),
+		zp_channel: trim(d.zp_channel || '1'),
+		post: trim(d.post),
+		gender: trim(d.gender || '男'),
+		wechat_username: trim(d.wechat_username),
+		wechat_user_id: trim(d.wechat_user_id),
+		boss_username: trim(d.boss_username),
+		yy_interview_date: trim(s.date),
+		yy_hour: trim(s.hour),
+		yy_min: trim(s.minute),
+		yy_count: String(s.rawText || ''),
+	};
+	var jsonStr = JSON.stringify(payload).replace(/&/g, '﹠');
+	return 'req.data_json=' + encodeURIComponent(jsonStr);
+}
+
+function pickSlotWithDateMode(dates, ask, now, dateMode, targetDate) {
+	var list = Array.isArray(dates) ? dates : [];
+	var todayIso = list.length ? String(list[0] || '').trim() : '';
+	if (String(dateMode || '') === 'fixed') {
+		var td = String(targetDate || '').trim().slice(0, 10);
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(td)) {
+			return Promise.resolve({ ok: false, error: '未指定有效的预约日期' });
+		}
+		if (todayIso && td < todayIso) {
+			return Promise.resolve({ ok: false, error: '指定日期 ' + td + ' 已早于今天' });
+		}
+		var dayIdx = 0;
+		if (todayIso && td !== todayIso) {
+			var found = list.indexOf(td);
+			if (found >= 0) {
+				dayIdx = found;
+			} else {
+				var t0 = Date.parse(todayIso + 'T00:00:00Z');
+				var t1 = Date.parse(td + 'T00:00:00Z');
+				dayIdx = (Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0)
+					? Math.round((t1 - t0) / 86400000)
+					: 1;
+			}
+		}
+		return Promise.resolve(ask(td)).then(function (txt) {
+			var got = slotOfDay(parseRule(txt), dayIdx, dayIdx === 0 ? (now || {}) : {});
+			if (got && got.ok) {
+				if (!got.date) got.date = td;
+				got.rawText = String(txt || '');
+			}
+			return got;
+		});
+	}
+	var textByDate = {};
+	return pickLazySlot(list, function (date) {
+		return Promise.resolve(ask(date)).then(function (txt) {
+			textByDate[date] = String(txt || '');
+			return textByDate[date];
+		});
+	}, now || {}).then(function (slot) {
+		if (slot && slot.ok) slot.rawText = textByDate[slot.date] || '';
+		return slot;
+	});
+}
+
+function evaluateScheduleTask(task, nowTs, maxLateMs) {
+	if (!task || task.status !== 'pending') return 'skip';
+	var runAt = Number(task.runAtTs);
+	var now = Number(nowTs);
+	if (!Number.isFinite(runAt) || !Number.isFinite(now)) return 'skip';
+	var diff = now - runAt;
+	if (diff < 0) return 'wait';
+	var limit = Number(maxLateMs) > 0 ? Number(maxLateMs) : 600000;
+	if (diff > limit) return 'expired';
+	return 'due';
+}
+
+function formatCountdown(ms) {
+	var n = Number(ms);
+	if (!Number.isFinite(n) || n <= 0) return '00:00:00';
+	var totalSec = Math.ceil(n / 1000);
+	var days = Math.floor(totalSec / 86400);
+	var rem = totalSec % 86400;
+	var hh = Math.floor(rem / 3600);
+	var mm = Math.floor((rem % 3600) / 60);
+	var ss = rem % 60;
+	var pad = function (x) { return x < 10 ? ('0' + x) : String(x); };
+	var hms = pad(hh) + ':' + pad(mm) + ':' + pad(ss);
+	return days > 0 ? (days + '天 ' + hms) : hms;
+}
+
+function summarizeScheduleQueue(tasks, nowTs) {
+	var list = Array.isArray(tasks) ? tasks : [];
+	var now = Number.isFinite(Number(nowTs)) ? Number(nowTs) : 0;
+	var pendingCount = 0;
+	var runningCount = 0;
+	var successCount = 0;
+	var failedCount = 0;
+	var expiredCount = 0;
+	var nextTask = null;
+	for (var i = 0; i < list.length; i += 1) {
+		var t = list[i];
+		if (!t || typeof t !== 'object') continue;
+		if (t.status === 'pending') {
+			pendingCount += 1;
+			if (!nextTask || Number(t.runAtTs) < Number(nextTask.runAtTs)) nextTask = t;
+		} else if (t.status === 'running') {
+			runningCount += 1;
+		} else if (t.status === 'success') {
+			successCount += 1;
+		} else if (t.status === 'failed') {
+			failedCount += 1;
+		} else if (t.status === 'expired') {
+			expiredCount += 1;
+		}
+	}
+	var nextDelayMs = nextTask ? Math.max(0, Number(nextTask.runAtTs) - now) : -1;
+	return {
+		pendingCount: pendingCount,
+		runningCount: runningCount,
+		successCount: successCount,
+		failedCount: failedCount,
+		expiredCount: expiredCount,
+		nextTask: nextTask,
+		nextDelayMs: nextDelayMs,
+	};
 }
 
 	/* ==================================================================
@@ -3619,24 +3854,16 @@ function listRowToneOfStatus(statusText) {
 	 */
 	var DAYS_AHEAD = 10;
 
-	function nearestSlot(organizeId) {
+	function nearestSlot(organizeId, opts) {
+		var o = opts && typeof opts === 'object' ? opts : {};
 		var now = new Date();
 		var dates = [];
 		for (var i = 0; i < DAYS_AHEAD; i += 1) {
 			dates.push(isoOf(new Date(now.getTime() + i * 86400000)));
 		}
-		var textByDate = {};
-		return pickLazySlot(dates, function (date) {
-			return askCount(organizeId, date).then(function (txt) {
-				textByDate[date] = txt;
-				return txt;
-			});
-		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() }).then(function (slot) {
-			if (slot && slot.ok) {
-				slot.rawText = textByDate[slot.date] || '';
-			}
-			return slot;
-		});
+		return pickSlotWithDateMode(dates, function (date) {
+			return askCount(organizeId, date);
+		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() }, o.dateMode || 'auto', o.targetDate || '');
 	}
 
 	function formFieldValues(doc) {
@@ -4027,6 +4254,48 @@ function listRowToneOfStatus(statusText) {
 		toast(head + '（' + (slot.ok ? slot.reason : '要你自己定时间') + '）—— 核对后点「提交」', !slot.ok);
 	}
 
+	/**
+	 * 通用一键填表入口（工作台粘贴与仪表盘快捷填表共用）：
+	 * 查空档 → 打开/定位「新增」表单 → 填好全部字段 → 刷红字 → 聚焦「提交」（绝不自动提交）。
+	 */
+	function fillDraftInForm(basePayload, namesObj, slotOpts) {
+		var base = basePayload && typeof basePayload === 'object' ? basePayload : {};
+		var names = namesObj && typeof namesObj === 'object' ? namesObj : {};
+		if (!base.organize_id) {
+			toast('这条信息里没有社区（基地/社区没选），请先选好基地和社区', true);
+			return Promise.resolve(false);
+		}
+		clipOpening = true;
+		toast('正在问「' + (names.community || base.organize_id) + '」的可约时段…');
+		return nearestSlot(base.organize_id, slotOpts).then(function (slot) {
+			var data = {};
+			Object.keys(base).forEach(function (k) { data[k] = base[k]; });
+			if (!data.c_date) data.c_date = today();
+			if (slot.ok) { data.yy_interview_date = slot.date; data.yy_hour = slot.hour; data.yy_min = slot.minute; }
+			fillWhenReady(function (doc) {
+				clipOpening = false;
+				claimDoc(doc);
+				var stats = fillForm(doc, data, names);
+				lastStats = stats;
+				console.log('[邀约助手] 写进去 ' + stats.written + ' 栏；这一页上没有的字段：', stats.missing);
+				report(slot, data, names);
+				watchForm(doc, data, names);
+				if (slot.rawText) writeCountLabel(doc, slot.rawText);
+				refreshCount(doc, slot.rawText);
+				ensureFocusSubmit(doc);
+			}, { form: WX_FORM, onFail: function (report2) {
+				clipOpening = false;
+				toast('没找到「新增」那张表单，所以什么都没填。现场已打到控制台。', true);
+				if (report2) console.log('[邀约助手] 现场：\n' + report2);
+			} });
+			return true;
+		}).catch(function (err) {
+			clipOpening = false;
+			toast('问占用的时候出错了：' + err + '（是不是这个页面没登录？）', true);
+			return false;
+		});
+	}
+
 	function runClip(text) {
 		var clip = clipOf(text);
 		if (!clip) {
@@ -4036,32 +4305,7 @@ function listRowToneOfStatus(statusText) {
 		}
 		var base = clip.payload || {};
 		if (!base.organize_id) { toast('这条信息里没有社区（基地/社区没选），回去重新生成一次', true); return; }
-		clipOpening = true;
-		toast('正在问「' + (clip.names.community || base.organize_id) + '」的可约时段…');
-		nearestSlot(base.organize_id).then(function (slot) {
-			var data = {};
-			Object.keys(base).forEach(function (k) { data[k] = base[k]; });
-			if (slot.ok) { data.yy_interview_date = slot.date; data.yy_hour = slot.hour; data.yy_min = slot.minute; }
-			fillWhenReady(function (doc) {
-				clipOpening = false;
-				claimDoc(doc);
-				var stats = fillForm(doc, data, clip.names);
-				lastStats = stats;
-				console.log('[邀约助手] 写进去 ' + stats.written + ' 栏；这一页上没有的字段：', stats.missing);
-				report(slot, data, clip.names);
-				watchForm(doc, data, clip.names);
-				if (slot.rawText) writeCountLabel(doc, slot.rawText);
-				refreshCount(doc, slot.rawText);
-				ensureFocusSubmit(doc);
-			}, { form: WX_FORM, onFail: function (report2) {
-				clipOpening = false;
-				toast('没找到「新增」那张表单，所以什么都没填。现场已打到控制台。', true);
-				if (report2) console.log('[邀约助手] 现场：\n' + report2);
-			} });
-		}).catch(function (err) {
-			clipOpening = false;
-			toast('问占用的时候出错了：' + err + '（是不是这个页面没登录？）', true);
-		});
+		fillDraftInForm(base, clip.names || {}, { dateMode: 'auto' });
 	}
 
 	/** 工作台是把页面切到 `…/Yaoyue/List#dsh-fill=时间戳` 来喊我们的（只改 hash，不刷新页面）。 */
@@ -6307,6 +6551,7 @@ function listRowToneOfStatus(statusText) {
 					mkCard('red', '无效', 'dsh-hm-day-invalid', '状态 = 无效到面', 'dsh-hm-day-invalid-sub', 'day-invalid'),
 				]),
 			]),
+			splitList ? h('div', { id: 'dsh-hm-quickfill-host' }) : null,
 			h('div', { id: 'dsh-hm-chart-wrap', className: 'dsh-chart-area' }, [
 				h('div', { className: 'dsh-chart-keys' }, [
 					h('span', { className: 'dsh-chart-key--effect', text: '累计有效' }),
@@ -6336,6 +6581,10 @@ function listRowToneOfStatus(statusText) {
 				splitRight,
 			]);
 			pane.appendChild(splitWrap);
+			var qfHost = byId(document, 'dsh-hm-quickfill-host');
+			if (qfHost && typeof mountQuickFillSection === 'function') {
+				mountQuickFillSection(qfHost);
+			}
 			var applySplitRatio = function (pct) {
 				splitRatio = Math.round(Math.min(75, Math.max(28, Number(pct) || 50)) * 10) / 10;
 				if (splitLeft.style) splitLeft.style.flex = '0 0 ' + splitRatio + '%';
@@ -6909,6 +7158,927 @@ function listRowToneOfStatus(statusText) {
 		ensureHomeDataLoaded();
 	}
 
+	/* ==================================================================
+	 * 08c quick-fill —— 仪表盘「快捷填表 & 定时抢号」折叠区（实时基地/社区联动 · 兼容工作台 JSON · 凌晨定时队列）
+	 * ================================================================== */
+
+	var QF_QUEUE_KEY_PREFIX = 'wx-invite-helper-snipe-queue:';
+	var QF_LOCK_KEY_PREFIX = 'wx-invite-helper-snipe-lock:';
+	var QF_TAB_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+	var QF_MAX_LATE_MS = 10 * 60 * 1000;
+	var QF_LOCK_TTL_MS = 120 * 1000;
+
+	var qfFormMeta = null;
+	var qfFormMetaPromise = null;
+	var qfOrgCache = {};
+	var qfSchedTimer = null;
+	var qfSchedFast = false;
+	var qfExecuting = false;
+	var qfWakeLock = null;
+	var qfActiveHost = null;
+	var qfActiveRenderers = [];
+
+	function qfQueueKey() {
+		return QF_QUEUE_KEY_PREFIX + currentAccountCacheKey();
+	}
+
+	function qfLockKey(taskId) {
+		return QF_LOCK_KEY_PREFIX + currentAccountCacheKey() + ':' + String(taskId || '');
+	}
+
+	function qfReadQueue() {
+		var raw = lsJson(qfQueueKey(), []);
+		return Array.isArray(raw) ? raw : [];
+	}
+
+	function qfSaveQueue(list) {
+		var clean = Array.isArray(list) ? list.slice(0, 60) : [];
+		try {
+			if (window.localStorage) window.localStorage.setItem(qfQueueKey(), JSON.stringify(clean));
+		} catch (e) { /* ignore */ }
+		qfNotifyRenderers();
+		qfSyncWakeLock(clean);
+		return clean;
+	}
+
+	function qfNotifyRenderers() {
+		for (var i = qfActiveRenderers.length - 1; i >= 0; i -= 1) {
+			try { qfActiveRenderers[i](); } catch (e) { /* ignore */ }
+		}
+	}
+
+	function qfSyncWakeLock(tasks) {
+		var summary = summarizeScheduleQueue(tasks, Date.now());
+		var need = summary.pendingCount > 0 || summary.runningCount > 0;
+		try {
+			if (need && !qfWakeLock && typeof navigator !== 'undefined' && navigator && navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+				navigator.wakeLock.request('screen').then(function (sentinel) {
+					qfWakeLock = sentinel;
+					if (sentinel && typeof sentinel.addEventListener === 'function') {
+						sentinel.addEventListener('release', function () { qfWakeLock = null; });
+					}
+				}).catch(function () { /* 浏览器策略拒绝或后台页签，静默降级 */ });
+			} else if (!need && qfWakeLock && typeof qfWakeLock.release === 'function') {
+				var old = qfWakeLock;
+				qfWakeLock = null;
+				old.release().catch(function () { /* ignore */ });
+			}
+		} catch (e) { /* ignore */ }
+	}
+
+	function ensureQuickFillStyles() {
+		ensureStyle('dsh-quickfill-styles', ''
+			+ '#dsh-home-root .dsh-qf-sec{padding:10px 14px;margin-bottom:14px}'
+			+ '#dsh-home-root .dsh-qf-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;user-select:none}'
+			+ '#dsh-home-root .dsh-qf-bar-left{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}'
+			+ '#dsh-home-root .dsh-qf-title{font-size:13px;font-weight:700;color:#111827}'
+			+ '#dsh-home-root .dsh-qf-sub{font-size:11px;color:#6b7280}'
+			+ '#dsh-home-root .dsh-qf-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-variant-numeric:tabular-nums}'
+			+ '#dsh-home-root .dsh-qf-badge.is-running{background:#ecfdf5;color:#047857;border-color:#a7f3d0}'
+			+ '#dsh-home-root .dsh-qf-badge.is-warn{background:#fefce8;color:#b45309;border-color:#fde68a}'
+			+ '#dsh-home-root .dsh-qf-body{margin-top:12px;padding-top:12px;border-top:1px solid #f1f5f9}'
+			+ '#dsh-home-root .dsh-qf-body.is-collapsed{display:none}'
+			+ '#dsh-home-root .dsh-qf-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px}'
+			+ '@media (max-width:780px){#dsh-home-root .dsh-qf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}'
+			+ '@media (max-width:520px){#dsh-home-root .dsh-qf-grid{grid-template-columns:1fr}}'
+			+ '#dsh-home-root .dsh-qf-field{display:flex;flex-direction:column;gap:4px;min-width:0}'
+			+ '#dsh-home-root .dsh-qf-field label{font-size:11px;font-weight:600;color:#475569}'
+			+ '#dsh-home-root .dsh-qf-field .dsh-input{width:100%;box-sizing:border-box;padding:5px 8px;font-size:12px}'
+			+ '#dsh-home-root .dsh-qf-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px}'
+			+ '#dsh-home-root .dsh-qf-inline{display:flex;align-items:center;gap:6px;flex-wrap:wrap}'
+			+ '#dsh-home-root .dsh-qf-json-wrap{margin-bottom:10px;padding:8px 10px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;display:none}'
+			+ '#dsh-home-root .dsh-qf-json-wrap.is-open{display:block}'
+			+ '#dsh-home-root .dsh-qf-json-area{width:100%;box-sizing:border-box;height:74px;font-family:monospace;font-size:11px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;resize:vertical}'
+			+ '#dsh-home-root .dsh-qf-status{font-size:12px;color:#475569;min-height:16px}'
+			+ '#dsh-home-root .dsh-qf-status.is-err{color:#b91c1c;font-weight:600}'
+			+ '#dsh-home-root .dsh-qf-status.is-ok{color:#047857;font-weight:600}'
+			+ '#dsh-home-root .dsh-qf-queue{margin-top:12px;padding-top:10px;border-top:1px solid #f1f5f9}'
+			+ '#dsh-home-root .dsh-qf-queue-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;color:#334155}'
+			+ '#dsh-home-root .dsh-qf-list{display:flex;flex-direction:column;gap:6px}'
+			+ '#dsh-home-root .dsh-qf-item{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;border:1px solid #e5e7eb;background:#f8fafc;font-size:12px}'
+			+ '#dsh-home-root .dsh-qf-item.is-success{background:#ecfdf5;border-color:#a7f3d0}'
+			+ '#dsh-home-root .dsh-qf-item.is-failed,#dsh-home-root .dsh-qf-item.is-expired{background:#fef2f2;border-color:#fecaca}'
+			+ '#dsh-home-root .dsh-qf-item.is-running{background:#eff6ff;border-color:#bfdbfe}'
+			+ '#dsh-home-root .dsh-qf-item-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 220px}'
+			+ '#dsh-home-root .dsh-qf-item-title{font-weight:600;color:#111827;word-break:break-all}'
+			+ '#dsh-home-root .dsh-qf-item-meta{font-size:11px;color:#64748b;font-variant-numeric:tabular-nums}'
+			+ '#dsh-home-root .dsh-qf-item-ops{display:flex;align-items:center;gap:6px;flex-wrap:wrap}'
+			+ '#dsh-home-root .dsh-qf-btn-amber{background:linear-gradient(180deg,#fffbeb 0%,#fef3c7 100%);border-color:#fcd34d;color:#92400e;font-weight:600}'
+			+ '#dsh-home-root .dsh-qf-btn-amber:hover:not(:disabled){background:linear-gradient(180deg,#fef3c7 0%,#fde68a 100%);border-color:#f59e0b;color:#78350f}'
+			+ '.dsh-qf-modal-mask{position:fixed;top:0;right:0;bottom:0;left:0;z-index:99999;background:rgba(15,23,42,.48);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}'
+			+ '.dsh-qf-modal{width:min(480px,94vw);background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 16px 40px rgba(15,23,42,.26);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1f2937;font-size:13px}'
+			+ '.dsh-qf-modal-hd{font-size:15px;font-weight:700;color:#111827;margin-bottom:8px}'
+			+ '.dsh-qf-modal-warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.5;margin-bottom:10px}'
+			+ '.dsh-qf-modal-summary{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.65;margin-bottom:12px;white-space:pre-line}'
+			+ '.dsh-qf-modal-ft{display:flex;justify-content:flex-end;gap:8px}');
+	}
+
+	function qfEl(tag, attrs, children) {
+		var el = document.createElement(tag);
+		if (attrs) {
+			Object.keys(attrs).forEach(function (k) {
+				if (k === 'text') el.textContent = attrs[k];
+				else if (k === 'className') el.className = attrs[k];
+				else if (k === 'css') el.style.cssText = attrs[k];
+				else if (k === 'value') el.value = attrs[k];
+				else if (k === 'checked') el.checked = Boolean(attrs[k]);
+				else el.setAttribute(k, attrs[k]);
+			});
+		}
+		(children || []).forEach(function (c) {
+			if (c == null) return;
+			el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+		});
+		return el;
+	}
+
+	function fetchPostFormMeta(force) {
+		if (qfFormMeta && !force) return Promise.resolve(qfFormMeta);
+		if (qfFormMetaPromise && !force) return qfFormMetaPromise;
+		qfFormMetaPromise = siteFetch(WX_FORM, { credentials: 'same-origin' }).then(function (r) {
+			if (r && r.ok === false) throw new Error('HTTP ' + r.status);
+			return r.text();
+		}).then(function (html) {
+			var txt = String(html || '');
+			if (txt.indexOf('/Basic/Auth/Login') >= 0 && txt.indexOf('jd_user_sn') < 0) {
+				throw new Error('登录已过期，请重新登录');
+			}
+			var meta = parsePostFormMetaFromHtml(txt);
+			if (!meta.bases.length) throw new Error('未解析到基地列表，请确认页面已登录');
+			qfFormMeta = meta;
+			qfFormMetaPromise = null;
+			return meta;
+		}).catch(function (err) {
+			qfFormMetaPromise = null;
+			throw err;
+		});
+		return qfFormMetaPromise;
+	}
+
+	function fetchCommunitiesByBase(jdUserSn) {
+		var key = String(jdUserSn || '').trim();
+		if (!key) return Promise.resolve([]);
+		if (Array.isArray(qfOrgCache[key])) return Promise.resolve(qfOrgCache[key]);
+		return fetchPostFormMeta().then(function (meta) {
+			return siteFetch(meta.orgActionUrl, {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+				body: 'req.data_json=' + encodeURIComponent(JSON.stringify({ jd_user_sn: key })),
+			});
+		}).then(function (r) {
+			if (r && r.ok === false) throw new Error('HTTP ' + r.status);
+			return r.json();
+		}).then(function (j) {
+			if (!j || j.code !== 0) throw new Error((j && j.msg) || '拉取社区失败');
+			var data = j.data;
+			if (typeof data === 'string') {
+				try { data = JSON.parse(data); } catch (e) { data = {}; }
+			}
+			var list = [];
+			if (data && typeof data === 'object' && !Array.isArray(data)) {
+				Object.keys(data).forEach(function (label) {
+					var val = String(data[label] == null ? '' : data[label]).trim();
+					if (val) list.push({ value: val, label: String(label || val).trim() });
+				});
+			} else if (Array.isArray(data)) {
+				data.forEach(function (item) {
+					if (!item || typeof item !== 'object') return;
+					var v = String(item.value != null ? item.value : (item.id != null ? item.id : '')).trim();
+					var l = String(item.label != null ? item.label : (item.name || item.text || v)).trim();
+					if (v) list.push({ value: v, label: l || v });
+				});
+			}
+			qfOrgCache[key] = list;
+			return list;
+		});
+	}
+
+	function qfFormatDateTimeLocal(ts) {
+		var d = new Date(ts);
+		var pad = function (n) { return n < 10 ? ('0' + n) : String(n); };
+		return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+			+ 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+	}
+
+	function qfFormatReadableTime(ts) {
+		var d = new Date(ts);
+		if (!Number.isFinite(d.getTime())) return '—';
+		var pad = function (n) { return n < 10 ? ('0' + n) : String(n); };
+		return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' '
+			+ pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+	}
+
+	function qfNextMidnightTs(secOffset) {
+		var d = new Date();
+		d.setDate(d.getDate() + 1);
+		d.setHours(0, 0, Number(secOffset) || 2, 0);
+		return d.getTime();
+	}
+
+	function qfDraftContactLabel(draft) {
+		var d = draft || {};
+		var parts = [];
+		if (d.wechat_username) parts.push('微信:' + d.wechat_username);
+		if (d.wechat_user_id) parts.push('微信号:' + d.wechat_user_id);
+		if (d.boss_username) parts.push('BOSS:' + d.boss_username);
+		return parts.join(' / ') || '未填联系人';
+	}
+
+	function qfDraftToFillPayload(draft) {
+		var d = draft || {};
+		return {
+			c_date: today(),
+			jd_user_sn: d.jd_user_sn || '',
+			organize_id: d.organize_id || '',
+			zp_channel: d.zp_channel || FIXED.channel,
+			post: d.post || '',
+			gender: d.gender || FIXED.gender,
+			wechat_username: d.wechat_username || '',
+			wechat_user_id: d.wechat_user_id || '',
+			boss_username: d.boss_username || '',
+		};
+	}
+
+	function qfAcquireTaskLock(taskId) {
+		var key = qfLockKey(taskId);
+		var now = Date.now();
+		try {
+			var cur = lsJson(key, null);
+			if (cur && cur.tabId && cur.tabId !== QF_TAB_ID && (now - Number(cur.at || 0)) < QF_LOCK_TTL_MS) {
+				return Promise.resolve(false);
+			}
+			if (window.localStorage) {
+				window.localStorage.setItem(key, JSON.stringify({ tabId: QF_TAB_ID, at: now }));
+			}
+		} catch (e) {
+			return Promise.resolve(true);
+		}
+		return new Promise(function (resolve) {
+			window.setTimeout(function () {
+				var verify = lsJson(key, null);
+				resolve(Boolean(verify && verify.tabId === QF_TAB_ID));
+			}, 120);
+		});
+	}
+
+	function qfReleaseTaskLock(taskId) {
+		try {
+			var key = qfLockKey(taskId);
+			var cur = lsJson(key, null);
+			if (cur && cur.tabId === QF_TAB_ID && window.localStorage) {
+				window.localStorage.removeItem(key);
+			}
+		} catch (e) { /* ignore */ }
+	}
+
+	function qfCheckSessionAlive() {
+		return fetchPostFormMeta(true).then(function (meta) {
+			return meta;
+		});
+	}
+
+	function qfLookupCreatedNumberCode(draft, cDate) {
+		var criteria = {
+			organize_id: String(draft.organize_id || '').trim(),
+			boss_username: String(draft.boss_username || '').trim(),
+			wechat_username: String(draft.wechat_username || '').trim(),
+			wechat_user_id: String(draft.wechat_user_id || '').trim(),
+			c_date: String(cDate || '').trim(),
+		};
+		var kw = String(criteria.wechat_username || criteria.boss_username || criteria.wechat_user_id || '').trim();
+		return resolveListMeta().then(function (meta) {
+			return queryListPage(meta, { organizeId: criteria.organize_id, keywords: kw }, 1, 5).then(function (res) {
+				var row = pickNewestCreatedRow(res && res.rows, criteria);
+				if (!row && kw) {
+					return queryListPage(meta, { organizeId: criteria.organize_id }, 1, 5).then(function (res2) {
+						return pickNewestCreatedRow(res2 && res2.rows, criteria);
+					});
+				}
+				return row;
+			});
+		}).then(function (row) {
+			return row && row.number_code ? String(row.number_code) : '';
+		}).catch(function () {
+			return '';
+		});
+	}
+
+	function qfUpdateTask(taskId, patch) {
+		var list = qfReadQueue();
+		var changed = false;
+		for (var i = 0; i < list.length; i += 1) {
+			if (list[i] && list[i].id === taskId) {
+				Object.keys(patch).forEach(function (k) { list[i][k] = patch[k]; });
+				changed = true;
+				break;
+			}
+		}
+		if (changed) qfSaveQueue(list);
+		return changed;
+	}
+
+	function qfExecuteSingleTask(task) {
+		var taskId = task.id;
+		return qfAcquireTaskLock(taskId).then(function (gotLock) {
+			if (!gotLock) return;
+			// 回读确认仍为 pending，避免并发重入
+			var latest = qfReadQueue().find(function (t) { return t && t.id === taskId; });
+			if (!latest || latest.status !== 'pending') {
+				qfReleaseTaskLock(taskId);
+				return;
+			}
+			qfUpdateTask(taskId, { status: 'running', error: '', startedAt: Date.now() });
+			var draft = latest.draft || {};
+			var cDate = today();
+			return qfCheckSessionAlive().then(function (meta) {
+				return nearestSlot(draft.organize_id, {
+					dateMode: draft.dateMode || 'auto',
+					targetDate: draft.targetDate || '',
+				}).then(function (slot) {
+					if (!slot || !slot.ok) {
+						throw new Error((slot && slot.error) || '未找到可约空档');
+					}
+					var body = buildPostActionBody(draft, slot, cDate);
+					return siteFetch(meta.postActionUrl, {
+						method: 'POST',
+						credentials: 'same-origin',
+						headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+						body: body,
+					}).then(function (r) {
+						if (r && r.ok === false) throw new Error('提交接口 HTTP ' + r.status);
+						return r.json();
+					}).then(function (j) {
+						if (!j || j.code !== 0) {
+							throw new Error((j && j.msg) || '提交被站点拒绝');
+						}
+						var slotText = slot.date + ' ' + slot.hour + ':' + slot.minute;
+						return qfLookupCreatedNumberCode(draft, cDate).then(function (code) {
+							qfUpdateTask(taskId, {
+								status: 'success',
+								resultSlot: slotText,
+								numberCode: code || '',
+								error: '',
+								executedAt: Date.now(),
+							});
+							console.log('[邀约助手·定时抢号] 提交成功：' + (draft.communityName || draft.organize_id) + ' ' + slotText + (code ? (' 序号 ' + code) : ''));
+						});
+					});
+				});
+			}).catch(function (err) {
+				var msg = String(err && err.message ? err.message : err || '未知错误');
+				qfUpdateTask(taskId, {
+					status: 'failed',
+					error: msg,
+					executedAt: Date.now(),
+				});
+				console.log('[邀约助手·定时抢号] 提交失败：' + msg);
+			}).then(function () {
+				qfReleaseTaskLock(taskId);
+			});
+		});
+	}
+
+	function qfTickScheduler() {
+		var list = qfReadQueue();
+		var nowTs = Date.now();
+		var expiredChanged = false;
+		var dueTasks = [];
+		for (var i = 0; i < list.length; i += 1) {
+			var t = list[i];
+			var state = evaluateScheduleTask(t, nowTs, QF_MAX_LATE_MS);
+			if (state === 'expired') {
+				t.status = 'expired';
+				t.error = '已错过预定时间超过 10 分钟，为防误提交已自动中止（可点「手动填表」）';
+				t.executedAt = nowTs;
+				expiredChanged = true;
+			} else if (state === 'due') {
+				dueTasks.push(t);
+			}
+		}
+		if (expiredChanged) qfSaveQueue(list);
+		qfNotifyRenderers();
+
+		var summary = summarizeScheduleQueue(list, nowTs);
+		var wantFast = summary.pendingCount > 0 && summary.nextDelayMs >= 0 && summary.nextDelayMs <= 30000;
+		if (wantFast !== qfSchedFast) {
+			qfSchedFast = wantFast;
+			qfStartScheduler();
+		}
+		if (qfExecuting || !dueTasks.length) return;
+		dueTasks.sort(function (a, b) { return Number(a.runAtTs) - Number(b.runAtTs); });
+		qfExecuting = true;
+		var runNext = function (idx) {
+			if (idx >= dueTasks.length) {
+				qfExecuting = false;
+				return;
+			}
+			qfExecuteSingleTask(dueTasks[idx]).then(function () {
+				window.setTimeout(function () { runNext(idx + 1); }, 600);
+			}).catch(function () {
+				window.setTimeout(function () { runNext(idx + 1); }, 600);
+			});
+		};
+		runNext(0);
+	}
+
+	function qfStartScheduler() {
+		if (qfSchedTimer) {
+			window.clearInterval(qfSchedTimer);
+			qfSchedTimer = null;
+		}
+		var intervalMs = qfSchedFast ? 250 : 1000;
+		qfSchedTimer = window.setInterval(qfTickScheduler, intervalMs);
+		qfSyncWakeLock(qfReadQueue());
+	}
+
+	function qfShowConfirmModal(draft, runAtTs, onConfirm) {
+		var hostDoc = topDoc() || document;
+		var hostBody = hostDoc && hostDoc.body;
+		if (!hostBody) return;
+		var old = byId(hostDoc, 'dsh-qf-confirm-mask');
+		if (old) old.remove();
+
+		var dateDesc = draft.dateMode === 'fixed'
+			? ('指定日期：' + draft.targetDate + '（若当天已满则失败，不跨日改约）')
+			: '自动选最近空档（从触发当天起顺延查找）';
+		var summaryText = [
+			'触发时间：' + qfFormatReadableTime(runAtTs) + '（约 ' + formatCountdown(runAtTs - Date.now()) + ' 后）',
+			'基地 / 社区：' + (draft.baseName || draft.jd_user_sn) + ' / ' + (draft.communityName || draft.organize_id),
+			'联系人：' + qfDraftContactLabel(draft),
+			'岗位 / 渠道 / 性别：' + (draft.post || '不选') + ' / ' + (draft.zp_channel || '1') + ' / ' + (draft.gender || '男'),
+			'预约策略：' + dateDesc,
+		].join('\n');
+
+		var mask = hostDoc.createElement('div');
+		mask.id = 'dsh-qf-confirm-mask';
+		mask.className = 'dsh-qf-modal-mask';
+		var box = hostDoc.createElement('div');
+		box.className = 'dsh-qf-modal';
+		box.innerHTML = '<div class="dsh-qf-modal-hd">确认加入「定时抢号」自动提交队列</div>'
+			+ '<div class="dsh-qf-modal-warn">⚠️ 到点后将自动查询空档并<strong>直接调用站点提交接口写入系统</strong>。<br>'
+			+ '请保持电脑不断电、不进入休眠、不关闭本页面且账号处于登录状态。若因休眠错过预定时间超过 10 分钟，脚本会自动中止不会补交。</div>'
+			+ '<div class="dsh-qf-modal-summary"></div>'
+			+ '<div class="dsh-qf-modal-ft">'
+			+ '<button type="button" class="dsh-btn" data-act="cancel">取消</button>'
+			+ '<button type="button" class="dsh-btn primary" data-act="ok">确认入队并定时自动提交</button>'
+			+ '</div>';
+		var sumNode = box.querySelector('.dsh-qf-modal-summary');
+		if (sumNode) sumNode.textContent = summaryText;
+		var close = function () { if (mask.parentNode) mask.parentNode.removeChild(mask); };
+		box.querySelector('[data-act="cancel"]').addEventListener('click', close);
+		box.querySelector('[data-act="ok"]').addEventListener('click', function () {
+			close();
+			if (typeof onConfirm === 'function') onConfirm();
+		});
+		mask.addEventListener('click', function (ev) { if (ev.target === mask) close(); });
+		mask.appendChild(box);
+		hostBody.appendChild(mask);
+	}
+
+	function mountQuickFillSection(host) {
+		if (!host) return;
+		ensureQuickFillStyles();
+		qfActiveHost = host;
+		host.innerHTML = '';
+
+		var expanded = false;
+		var metaLoaded = false;
+
+		var badgeEl = qfEl('span', { className: 'dsh-qf-badge', id: 'dsh-qf-badge', css: 'display:none' });
+		var toggleBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', id: 'dsh-qf-toggle', text: '展开' });
+		var bar = qfEl('div', { className: 'dsh-qf-bar', id: 'dsh-qf-bar' }, [
+			qfEl('div', { className: 'dsh-qf-bar-left' }, [
+				qfEl('span', { className: 'dsh-qf-title', text: '快捷填表 & 定时抢号' }),
+				qfEl('span', { className: 'dsh-qf-sub', text: '实时联动基地/社区 · 兼容工作台 JSON · 支持凌晨排队抢号' }),
+				badgeEl,
+			]),
+			toggleBtn,
+		]);
+
+		var statusEl = qfEl('div', { className: 'dsh-qf-status', id: 'dsh-qf-status', text: '' });
+		var setStatus = function (msg, kind) {
+			statusEl.textContent = String(msg || '');
+			statusEl.className = 'dsh-qf-status' + (kind === 'err' ? ' is-err' : (kind === 'ok' ? ' is-ok' : ''));
+		};
+
+		// 工作台 JSON 兼容粘贴区（默认收起）
+		var jsonArea = qfEl('textarea', {
+			className: 'dsh-qf-json-area',
+			id: 'dsh-qf-json-area',
+			placeholder: '粘贴工作台「复制核心信息」生成的 JSON（含 app: "dsh-04-invite"），点解析自动回填下方表单…',
+		});
+		var jsonApplyBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm accent', text: '解析并回填' });
+		var jsonCloseBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '收起' });
+		var jsonWrap = qfEl('div', { className: 'dsh-qf-json-wrap', id: 'dsh-qf-json-wrap' }, [
+			jsonArea,
+			qfEl('div', { className: 'dsh-qf-inline', css: 'margin-top:6px;justify-content:flex-end' }, [jsonCloseBtn, jsonApplyBtn]),
+		]);
+		var openJsonBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', id: 'dsh-qf-open-json', text: '粘贴工作台 JSON' });
+
+		// 表单控件
+		var baseSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-base' }, [qfEl('option', { value: '', text: '展开后加载基地…' })]);
+		var orgSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-org' }, [qfEl('option', { value: '', text: '请先选基地' })]);
+		var wxNameInp = qfEl('input', { type: 'text', className: 'dsh-input', id: 'dsh-qf-wxname', placeholder: '微信名' });
+		var wxIdInp = qfEl('input', { type: 'text', className: 'dsh-input', id: 'dsh-qf-wxid', placeholder: '微信号（选填）' });
+		var bossInp = qfEl('input', { type: 'text', className: 'dsh-input', id: 'dsh-qf-boss', placeholder: 'BOSS 名称（选填）' });
+		var channelSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-channel' }, [
+			qfEl('option', { value: '1', text: '外宣BOSS直聘' }),
+			qfEl('option', { value: '2', text: '外宣58同城' }),
+			qfEl('option', { value: '6', text: '外宣直播邀约' }),
+			qfEl('option', { value: '7', text: '外宣本土平台' }),
+			qfEl('option', { value: '9', text: '外宣内推' }),
+			qfEl('option', { value: '8', text: '外宣其他' }),
+		]);
+		channelSel.value = FIXED.channel || '1';
+		var postSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-post' }, [qfEl('option', { value: '', text: '不选择' })].concat(
+			POST_OPTIONS.map(function (p) { return qfEl('option', { value: p, text: p }); })
+		));
+		postSel.value = readHomePost();
+		var genderSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-gender' }, [
+			qfEl('option', { value: '男', text: '男' }),
+			qfEl('option', { value: '女', text: '女' }),
+		]);
+		genderSel.value = FIXED.gender || '男';
+
+		var dateModeSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-datemode' }, [
+			qfEl('option', { value: 'auto', text: '自动选最近空档' }),
+			qfEl('option', { value: 'fixed', text: '指定预约日期' }),
+		]);
+		var targetDateInp = qfEl('input', {
+			type: 'date',
+			className: 'dsh-input',
+			id: 'dsh-qf-targetdate',
+			value: isoOf(new Date(Date.now() + 86400000)),
+			css: 'display:none',
+		});
+		dateModeSel.addEventListener('change', function () {
+			targetDateInp.style.display = dateModeSel.value === 'fixed' ? '' : 'none';
+		});
+
+		// 定时抢号时间设置
+		var runAtInp = qfEl('input', {
+			type: 'datetime-local',
+			step: '1',
+			className: 'dsh-input',
+			id: 'dsh-qf-runat',
+			value: qfFormatDateTimeLocal(qfNextMidnightTs(2)),
+			css: 'width:186px',
+		});
+		var quick002Btn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '明晨 00:00:02' });
+		var quick005Btn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '明晨 00:00:05' });
+		quick002Btn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(2)); });
+		quick005Btn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(5)); });
+
+		var fillNowBtn = qfEl('button', { type: 'button', className: 'dsh-btn primary', id: 'dsh-qf-fill-now', text: '立即一键填表（不提交）' });
+		var addQueueBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-qf-btn-amber', id: 'dsh-qf-add-queue', text: '加入定时抢号队列' });
+		var clearFormBtn = qfEl('button', { type: 'button', className: 'dsh-btn', text: '清空联系人' });
+
+		var queueListEl = qfEl('div', { className: 'dsh-qf-list', id: 'dsh-qf-queue-list' });
+		var clearDoneBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '清理已完成' });
+		var queueWrap = qfEl('div', { className: 'dsh-qf-queue', id: 'dsh-qf-queue-wrap' }, [
+			qfEl('div', { className: 'dsh-qf-queue-hd' }, [
+				qfEl('span', { id: 'dsh-qf-queue-title', text: '定时抢号队列' }),
+				clearDoneBtn,
+			]),
+			queueListEl,
+		]);
+
+		var fillSelectOptions = function (sel, items, placeholder, keepValue) {
+			var want = keepValue != null ? String(keepValue) : String(sel.value || '');
+			sel.innerHTML = '';
+			if (placeholder != null) sel.appendChild(qfEl('option', { value: '', text: placeholder }));
+			(items || []).forEach(function (it) {
+				sel.appendChild(qfEl('option', { value: it.value, text: it.label }));
+			});
+			if (want) {
+				var exists = (items || []).some(function (it) { return it.value === want; });
+				if (exists) sel.value = want;
+			}
+		};
+
+		var loadCommunitiesForSelectedBase = function (wantOrgId) {
+			var jd = String(baseSel.value || '').trim();
+			if (!jd) {
+				fillSelectOptions(orgSel, [], '请先选基地', '');
+				return Promise.resolve([]);
+			}
+			fillSelectOptions(orgSel, [], '加载社区中…', '');
+			return fetchCommunitiesByBase(jd).then(function (list) {
+				fillSelectOptions(orgSel, list, list.length ? '请选择社区' : '该基地暂无社区', wantOrgId || '');
+				return list;
+			}).catch(function (err) {
+				fillSelectOptions(orgSel, [], '社区加载失败', '');
+				setStatus('拉取社区失败：' + (err && err.message ? err.message : err), 'err');
+				return [];
+			});
+		};
+
+		var ensureMetaLoaded = function () {
+			if (metaLoaded && qfFormMeta) return Promise.resolve(qfFormMeta);
+			setStatus('正在同步站点基地与表单选项…');
+			return fetchPostFormMeta().then(function (meta) {
+				metaLoaded = true;
+				fillSelectOptions(baseSel, meta.bases, '请选择基地', baseSel.value);
+				if (meta.channels && meta.channels.length) fillSelectOptions(channelSel, meta.channels, null, channelSel.value || FIXED.channel || '1');
+				if (meta.posts && meta.posts.length) fillSelectOptions(postSel, meta.posts, '不选择', postSel.value || readHomePost());
+				if (meta.genders && meta.genders.length) fillSelectOptions(genderSel, meta.genders, null, genderSel.value || FIXED.gender || '男');
+				setStatus('已同步站点最新基地（' + meta.bases.length + ' 个）', 'ok');
+				return meta;
+			}).catch(function (err) {
+				setStatus('加载基地列表失败：' + (err && err.message ? err.message : err), 'err');
+				return null;
+			});
+		};
+
+		baseSel.addEventListener('change', function () {
+			loadCommunitiesForSelectedBase('');
+		});
+
+		var selectedOptionText = function (sel) {
+			var idx = sel && typeof sel.selectedIndex === 'number' ? sel.selectedIndex : -1;
+			return (idx >= 0 && sel.options && sel.options[idx]) ? String(sel.options[idx].textContent || '').trim() : '';
+		};
+
+		var collectDraft = function () {
+			return normalizeQuickFillDraft({
+				jd_user_sn: baseSel.value,
+				organize_id: orgSel.value,
+				baseName: selectedOptionText(baseSel),
+				communityName: selectedOptionText(orgSel),
+				zp_channel: channelSel.value,
+				post: postSel.value,
+				gender: genderSel.value,
+				wechat_username: wxNameInp.value,
+				wechat_user_id: wxIdInp.value,
+				boss_username: bossInp.value,
+				dateMode: dateModeSel.value,
+				targetDate: targetDateInp.value,
+			}, { zp_channel: FIXED.channel || '1', post: readHomePost(), gender: FIXED.gender || '男' });
+		};
+
+		var applyDraftToForm = function (d) {
+			if (!d) return Promise.resolve();
+			return ensureMetaLoaded().then(function () {
+				if (d.jd_user_sn) baseSel.value = d.jd_user_sn;
+				if (d.zp_channel) channelSel.value = d.zp_channel;
+				postSel.value = d.post != null ? d.post : '';
+				if (d.gender) genderSel.value = d.gender;
+				wxNameInp.value = d.wechat_username || '';
+				wxIdInp.value = d.wechat_user_id || '';
+				bossInp.value = d.boss_username || '';
+				dateModeSel.value = d.dateMode === 'fixed' ? 'fixed' : 'auto';
+				targetDateInp.style.display = dateModeSel.value === 'fixed' ? '' : 'none';
+				if (d.targetDate) targetDateInp.value = d.targetDate;
+				if (d.jd_user_sn) {
+					return loadCommunitiesForSelectedBase(d.organize_id || '');
+				}
+				return [];
+			});
+		};
+
+		openJsonBtn.addEventListener('click', function () {
+			var open = jsonWrap.className.indexOf('is-open') < 0;
+			setClassFlag(jsonWrap, 'is-open', open);
+			if (open) jsonArea.focus();
+		});
+		jsonCloseBtn.addEventListener('click', function () {
+			setClassFlag(jsonWrap, 'is-open', false);
+		});
+		jsonApplyBtn.addEventListener('click', function () {
+			var parsed = parseQuickFillJsonInput(jsonArea.value);
+			if (!parsed) {
+				setStatus('未识别到工作台核心信息 JSON（需包含 app: "dsh-04-invite" 和 payload）', 'err');
+				return;
+			}
+			applyDraftToForm(parsed).then(function () {
+				setClassFlag(jsonWrap, 'is-open', false);
+				jsonArea.value = '';
+				setStatus('已从工作台 JSON 回填：' + (parsed.communityName || parsed.organize_id) + ' / ' + qfDraftContactLabel(parsed), 'ok');
+			});
+		});
+
+		clearFormBtn.addEventListener('click', function () {
+			wxNameInp.value = '';
+			wxIdInp.value = '';
+			bossInp.value = '';
+			setStatus('已清空联系人栏位');
+		});
+
+		fillNowBtn.addEventListener('click', function () {
+			var checked = collectDraft();
+			if (!checked.ok) {
+				setStatus(checked.error, 'err');
+				return;
+			}
+			var d = checked.draft;
+			setStatus('正在查询空档并打开「新增」表单…');
+			fillDraftInForm(qfDraftToFillPayload(d), { base: d.baseName, community: d.communityName }, {
+				dateMode: d.dateMode,
+				targetDate: d.targetDate,
+			});
+		});
+
+		addQueueBtn.addEventListener('click', function () {
+			var checked = collectDraft();
+			if (!checked.ok) {
+				setStatus(checked.error, 'err');
+				return;
+			}
+			var rawTs = Date.parse(String(runAtInp.value || '').trim());
+			if (!Number.isFinite(rawTs)) {
+				setStatus('请选择有效的定时触发时间', 'err');
+				return;
+			}
+			if (rawTs <= Date.now() + 3000) {
+				setStatus('定时触发时间必须晚于当前时间至少 3 秒', 'err');
+				return;
+			}
+			var d = checked.draft;
+			qfShowConfirmModal(d, rawTs, function () {
+				var list = qfReadQueue();
+				var item = {
+					id: 'qf-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+					draft: d,
+					runAtTs: rawTs,
+					status: 'pending',
+					resultSlot: '',
+					numberCode: '',
+					error: '',
+					createdAt: Date.now(),
+					executedAt: 0,
+				};
+				list.push(item);
+				qfSaveQueue(list);
+				setStatus('已加入定时抢号队列（' + qfFormatReadableTime(rawTs) + '）：' + (d.communityName || d.organize_id), 'ok');
+				wxNameInp.value = '';
+				wxIdInp.value = '';
+				bossInp.value = '';
+			});
+		});
+
+		clearDoneBtn.addEventListener('click', function () {
+			var list = qfReadQueue().filter(function (t) {
+				return t && (t.status === 'pending' || t.status === 'running');
+			});
+			qfSaveQueue(list);
+		});
+
+		var renderQueue = function () {
+			var list = qfReadQueue();
+			var nowTs = Date.now();
+			var summary = summarizeScheduleQueue(list, nowTs);
+			if (summary.runningCount > 0) {
+				badgeEl.style.display = '';
+				badgeEl.className = 'dsh-qf-badge is-running';
+				badgeEl.textContent = '抢号执行中 ' + summary.runningCount + ' 条';
+			} else if (summary.pendingCount > 0) {
+				badgeEl.style.display = '';
+				badgeEl.className = 'dsh-qf-badge';
+				badgeEl.textContent = '定时中 ' + summary.pendingCount + ' 条 · 距下次 ' + formatCountdown(summary.nextDelayMs);
+			} else if (summary.failedCount > 0 || summary.expiredCount > 0) {
+				badgeEl.style.display = '';
+				badgeEl.className = 'dsh-qf-badge is-warn';
+				badgeEl.textContent = '已完成 ' + summary.successCount + ' / 异常 ' + (summary.failedCount + summary.expiredCount);
+			} else if (summary.successCount > 0) {
+				badgeEl.style.display = '';
+				badgeEl.className = 'dsh-qf-badge is-running';
+				badgeEl.textContent = '抢号成功 ' + summary.successCount + ' 条';
+			} else {
+				badgeEl.style.display = 'none';
+			}
+
+			var titleEl = byId(document, 'dsh-qf-queue-title');
+			if (titleEl) {
+				titleEl.textContent = '定时抢号队列（待执行 ' + summary.pendingCount + ' · 成功 ' + summary.successCount
+					+ (summary.failedCount + summary.expiredCount > 0 ? (' · 异常 ' + (summary.failedCount + summary.expiredCount)) : '') + '）';
+			}
+			queueWrap.style.display = list.length ? '' : 'none';
+			queueListEl.innerHTML = '';
+			var ordered = list.slice().sort(function (a, b) {
+				var rank = function (s) { return s === 'running' ? 0 : (s === 'pending' ? 1 : 2); };
+				var ra = rank(a.status), rb = rank(b.status);
+				if (ra !== rb) return ra - rb;
+				return Number(a.runAtTs || 0) - Number(b.runAtTs || 0);
+			});
+			ordered.forEach(function (item) {
+				var d = item.draft || {};
+				var cls = 'dsh-qf-item' + (item.status ? (' is-' + item.status) : '');
+				var titleTxt = (d.baseName || d.jd_user_sn) + ' / ' + (d.communityName || d.organize_id)
+					+ ' · ' + qfDraftContactLabel(d)
+					+ (d.dateMode === 'fixed' ? (' [指定 ' + d.targetDate + ']') : ' [自动空档]');
+				var metaTxt = '';
+				if (item.status === 'pending') {
+					metaTxt = '预定 ' + qfFormatReadableTime(item.runAtTs) + ' · 倒计时 ' + formatCountdown(item.runAtTs - nowTs);
+				} else if (item.status === 'running') {
+					metaTxt = '正在查空档并提交…';
+				} else if (item.status === 'success') {
+					metaTxt = '✓ 抢号成功：' + (item.resultSlot || '—') + (item.numberCode ? (' · 序号 ' + item.numberCode) : '（序号待列表刷新）');
+				} else if (item.status === 'expired') {
+					metaTxt = '⏱ 已过期：' + (item.error || '错过预定时间');
+				} else {
+					metaTxt = '✕ 失败：' + (item.error || '未知原因');
+				}
+
+				var ops = [];
+				if (item.status === 'success' && item.numberCode) {
+					var copyBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm accent', text: '复制序号' });
+					copyBtn.addEventListener('click', function () {
+						var shortNum = formatNumberCopyText({ number_code: item.numberCode }, 'only') || item.numberCode;
+						copyTextFallback(shortNum);
+						copyBtn.textContent = '已复制';
+						window.setTimeout(function () { copyBtn.textContent = '复制序号'; }, 1500);
+					});
+					ops.push(copyBtn);
+				}
+				if (item.status === 'pending' || item.status === 'failed' || item.status === 'expired') {
+					var manualBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '手动填表' });
+					manualBtn.addEventListener('click', function () {
+						fillDraftInForm(qfDraftToFillPayload(d), { base: d.baseName, community: d.communityName }, {
+							dateMode: d.dateMode || 'auto',
+							targetDate: d.targetDate || '',
+						});
+					});
+					ops.push(manualBtn);
+				}
+				if (item.status !== 'running') {
+					var delBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: item.status === 'pending' ? '取消' : '删除' });
+					delBtn.addEventListener('click', function () {
+						var next = qfReadQueue().filter(function (x) { return x && x.id !== item.id; });
+						qfSaveQueue(next);
+					});
+					ops.push(delBtn);
+				}
+
+				queueListEl.appendChild(qfEl('div', { className: cls }, [
+					qfEl('div', { className: 'dsh-qf-item-main' }, [
+						qfEl('div', { className: 'dsh-qf-item-title', text: titleTxt }),
+						qfEl('div', { className: 'dsh-qf-item-meta', text: metaTxt }),
+					]),
+					qfEl('div', { className: 'dsh-qf-item-ops' }, ops),
+				]));
+			});
+		};
+
+		var body = qfEl('div', { className: 'dsh-qf-body is-collapsed', id: 'dsh-qf-body' }, [
+			qfEl('div', { className: 'dsh-qf-row', css: 'margin-top:0;margin-bottom:8px' }, [
+				statusEl,
+				openJsonBtn,
+			]),
+			jsonWrap,
+			qfEl('div', { className: 'dsh-qf-grid' }, [
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '基地 *' }), baseSel]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '社区 *' }), orgSel]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '微信名' }), wxNameInp]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '微信号' }), wxIdInp]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: 'BOSS 名称' }), bossInp]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '招聘渠道' }), channelSel]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '面试岗位' }), postSel]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '性别' }), genderSel]),
+				qfEl('div', { className: 'dsh-qf-field' }, [
+					qfEl('label', { text: '预约日期策略' }),
+					qfEl('div', { className: 'dsh-qf-inline' }, [dateModeSel, targetDateInp]),
+				]),
+			]),
+			qfEl('div', { className: 'dsh-qf-row' }, [
+				qfEl('div', { className: 'dsh-qf-inline' }, [
+					qfEl('span', { css: 'font-size:11px;color:#64748b;font-weight:600', text: '抢号时间：' }),
+					runAtInp,
+					quick002Btn,
+					quick005Btn,
+				]),
+				qfEl('div', { className: 'dsh-qf-inline' }, [
+					clearFormBtn,
+					addQueueBtn,
+					fillNowBtn,
+				]),
+			]),
+			queueWrap,
+		]);
+
+		var toggleExpand = function () {
+			expanded = !expanded;
+			setClassFlag(body, 'is-collapsed', !expanded);
+			toggleBtn.textContent = expanded ? '收起' : '展开';
+			if (expanded) {
+				ensureMetaLoaded();
+				renderQueue();
+			}
+			window.setTimeout(function () { drawDashboardChart(); }, 40);
+		};
+		bar.addEventListener('click', function (ev) {
+			if (ev && ev.target === toggleBtn) return;
+			toggleExpand();
+		});
+		toggleBtn.addEventListener('click', toggleExpand);
+
+		var sec = qfEl('div', { className: 'dsh-sec dsh-qf-sec', id: 'dsh-hm-quickfill-sec' }, [bar, body]);
+		host.appendChild(sec);
+
+		qfActiveRenderers = [renderQueue];
+		renderQueue();
+		qfStartScheduler();
+	}
 	/* ==================================================================
 	 * 09 batch —— 对外提供：setupMultiSelectHooks（多选到场 / 撤销到场）
 	 * ================================================================== */
