@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.0.6
+// @version      3.0.7
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.0.6 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.0.7 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.0.6';
+	var VERSION = '3.0.7';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -665,15 +665,26 @@ function buildFilterJson(meta, spec) {
 	return obj;
 }
 
-function buildListDataUrl(meta, dataJson) {
+function buildListDataUrl(meta, dataJson, extraSql, orderBy) {
 	var m = meta || {};
+	var baseSql = String(m.attachFilterSql || '').trim();
+	var addon = String(extraSql || '').trim();
+	var attachSql = baseSql;
+	if (addon) {
+		if (!attachSql) {
+			attachSql = addon.replace(/^\s*AND\s+/i, '');
+		} else if (attachSql.indexOf(addon) < 0) {
+			attachSql = attachSql + ' ' + addon;
+		}
+	}
+	var orderVal = String(orderBy || '').trim();
 	var parts = [
 		'req.synDataSource=' + encodeURIComponent(String(m.synDataSource || '')),
 		'req.data_json=' + encodeURIComponent(JSON.stringify(dataJson || {})),
 		'req.out_para=' + encodeURIComponent(String(m.outPara || '{}')),
 		'req.out_para_sign=' + encodeURIComponent(String(m.outParaSign || '')),
-		'req.attachFilterSql=' + encodeURIComponent(String(m.attachFilterSql || '')),
-		'req.orderBy=',
+		'req.attachFilterSql=' + encodeURIComponent(attachSql),
+		'req.orderBy=' + encodeURIComponent(orderVal),
 	];
 	return '/Basic/Component/ListData?' + parts.join('&');
 }
@@ -1649,6 +1660,131 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		}
 	}
 	return prefix + outPairs.join('&') + hashPart;
+}
+
+function buildMonthOffDateJoinCandidatesSql(ym) {
+	var mr = monthRange(ym);
+	if (!mr || !mr.start || !mr.end) return '';
+	return "AND status IN (4, 6) AND modify_time >= '" + mr.start + " 00:00:00' AND modify_time <= '" + mr.end + " 23:59:59'";
+}
+
+function collectOffDateJoinCandidates(rows, ym) {
+	var list = Array.isArray(rows) ? rows : [];
+	var ymStr = String(ym || '').trim();
+	if (!/^\d{4}-\d{2}$/.test(ymStr)) return [];
+	var prefix = ymStr + '-';
+	var seen = {};
+	var out = [];
+	for (var i = 0; i < list.length; i += 1) {
+		var r = list[i];
+		if (!r || r.id == null) continue;
+		var id = String(r.id).trim();
+		if (!id || seen[id]) continue;
+		var st = String(r.status != null ? r.status : '').trim();
+		var stTxt = String(r.status_text || '').trim();
+		var isTrained = st === '4' || stTxt === '已培训';
+		var isLost = st === '6' || stTxt === '流失';
+		if (!isTrained && !isLost) continue;
+		var modYmd = normalizeLogYmd(r.modify_time);
+		if (!modYmd || modYmd.indexOf(prefix) !== 0) continue;
+		var ruzhiYmd = normalizeLogYmd(r.ruzhi_date);
+		if (ruzhiYmd && ruzhiYmd.indexOf(prefix) === 0) continue;
+		seen[id] = true;
+		var name = String(r.real_name || r.wechat_username || r.boss_username || r.number_code || ('#' + id)).trim();
+		out.push({
+			id: id,
+			numberCode: String(r.number_code || '').trim(),
+			name: name,
+			statusText: stTxt || (isTrained ? '已培训' : '流失'),
+			ruzhiDate: ruzhiYmd || '',
+			modifyTime: String(r.modify_time || '').trim(),
+		});
+	}
+	out.sort(function (a, b) {
+		if (a.modifyTime !== b.modifyTime) return a.modifyTime > b.modifyTime ? -1 : 1;
+		return Number(b.id || 0) - Number(a.id || 0);
+	});
+	return out;
+}
+
+function detectMonthJoinOrLostLogEvent(logs, ym) {
+	var list = Array.isArray(logs) ? logs : [];
+	var ymStr = String(ym || '').trim();
+	if (!list.length || !/^\d{4}-\d{2}$/.test(ymStr)) return null;
+	var prefix = ymStr + '-';
+	var toSortKey = function (r) {
+		var raw = String((r && (r.create_time || r.modify_time)) || '').trim().replace(/\//g, '-');
+		var m = /(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}):(\d{1,2}))?/.exec(raw);
+		if (!m) return '';
+		var p = function (s) { return s.length < 2 ? '0' + s : s; };
+		return m[1] + '-' + p(m[2]) + '-' + p(m[3]) + ' ' + p(m[4] || '00') + ':' + p(m[5] || '00') + ':' + p(m[6] || '00');
+	};
+	var best = null;
+	var bestKey = '';
+	var bestId = -1;
+	for (var i = 0; i < list.length; i += 1) {
+		var r = list[i];
+		if (!r) continue;
+		var ymd = normalizeLogYmd(r.create_time || r.modify_time);
+		if (!ymd || ymd.indexOf(prefix) !== 0) continue;
+		var txt = String(r.c_type_text || '').trim();
+		var opType = '';
+		if (txt === '培训' || txt === '已培训' || (txt.indexOf('培训') >= 0 && txt.indexOf('取消') < 0 && txt.indexOf('等待') < 0)) {
+			opType = '培训';
+		} else if (txt === '流失' || txt.indexOf('流失') >= 0) {
+			opType = '流失';
+		}
+		if (!opType) continue;
+		var sk = toSortKey(r);
+		var rid = Number(r.id || 0);
+		if (!best || sk > bestKey || (sk === bestKey && rid > bestId)) {
+			best = { opType: opType, opDate: ymd };
+			bestKey = sk;
+			bestId = rid;
+		}
+	}
+	return best;
+}
+
+function buildOffDateJoinFilterSpec(ids) {
+	var list = Array.isArray(ids) ? ids : [];
+	var seen = {};
+	var clean = [];
+	for (var i = 0; i < list.length; i += 1) {
+		var s = String(list[i] == null ? '' : list[i]).trim();
+		if (!/^\d+$/.test(s) || seen[s]) continue;
+		seen[s] = true;
+		clean.push(s);
+	}
+	if (!clean.length) return null;
+	return {
+		cardKey: 'month-offdate-joined',
+		fields: {
+			organize_id: '',
+			number: '',
+			status: '',
+			keywords: '',
+			gender: '',
+			post: '',
+			zp_channel: '',
+			is_attend: '',
+			interviewer: '',
+			interview_result: '',
+			dateRange_type: '',
+			dateRange: '',
+		},
+		extraSql: 'AND id IN (' + clean.join(', ') + ')',
+	};
+}
+
+function listRowToneOfStatus(statusText) {
+	var t = String(statusText || '').replace(/\s+/g, '');
+	if (!t) return '';
+	if (t === '已培训' || t === '流失') return 'green';
+	if (t === '等待培训' || t === '取消培训') return 'blue';
+	if (t === '面试拒绝') return 'yellow';
+	if (t === '不符合邀约' || t.indexOf('无效') >= 0) return 'red';
+	return '';
 }
 
 	/* ==================================================================
@@ -2680,7 +2816,19 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 			+ '#dsh-copy-pop{position:fixed;z-index:99999;pointer-events:none;padding:3px 9px;border-radius:999px;background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;font-size:11px;font-weight:600;box-shadow:0 3px 10px rgba(0,0,0,.12);white-space:nowrap}'
 			+ 'html[data-dsh-split-list="1"] .list-toolbar,html[data-dsh-split-list="1"] .list-toolbar-right,html[data-dsh-split-list="1"] #search_form_PageList{display:none!important}'
 			+ 'html[data-dsh-split-list="1"] #dsh-quick-filter-bar{margin-top:0!important;padding-top:0!important;border-top:0!important}'
-			+ 'html[data-dsh-split-list="1"] #dsh-filter-fold-btn,html[data-dsh-split-list="1"] #dsh-col-mode-btn,html[data-dsh-split-list="1"] #dsh-quick-filter-bar .dsh-qf-sep{display:none!important}');
+			+ 'html[data-dsh-split-list="1"] #dsh-filter-fold-btn,html[data-dsh-split-list="1"] #dsh-col-mode-btn,html[data-dsh-split-list="1"] #dsh-quick-filter-bar .dsh-qf-sep{display:none!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="green"],.layui-table-view tr[data-dsh-row-tone="green"] td{background-color:#ecfdf5!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="green"]:hover,.layui-table-view tr[data-dsh-row-tone="green"].layui-table-hover,.layui-table-view tr[data-dsh-row-tone="green"]:hover td,.layui-table-view tr[data-dsh-row-tone="green"].layui-table-hover td{background-color:#d1fae5!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="green"] td[data-field="status_text"] .layui-table-cell,.layui-table-view tr[data-dsh-row-tone="green"] td[data-field="status"] .layui-table-cell{color:#047857!important;font-weight:600}'
+			+ '.layui-table-view tr[data-dsh-row-tone="blue"],.layui-table-view tr[data-dsh-row-tone="blue"] td{background-color:#eff6ff!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="blue"]:hover,.layui-table-view tr[data-dsh-row-tone="blue"].layui-table-hover,.layui-table-view tr[data-dsh-row-tone="blue"]:hover td,.layui-table-view tr[data-dsh-row-tone="blue"].layui-table-hover td{background-color:#dbeafe!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="blue"] td[data-field="status_text"] .layui-table-cell,.layui-table-view tr[data-dsh-row-tone="blue"] td[data-field="status"] .layui-table-cell{color:#1d4ed8!important;font-weight:600}'
+			+ '.layui-table-view tr[data-dsh-row-tone="yellow"],.layui-table-view tr[data-dsh-row-tone="yellow"] td{background-color:#fefce8!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="yellow"]:hover,.layui-table-view tr[data-dsh-row-tone="yellow"].layui-table-hover,.layui-table-view tr[data-dsh-row-tone="yellow"]:hover td,.layui-table-view tr[data-dsh-row-tone="yellow"].layui-table-hover td{background-color:#fef3c7!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="yellow"] td[data-field="status_text"] .layui-table-cell,.layui-table-view tr[data-dsh-row-tone="yellow"] td[data-field="status"] .layui-table-cell{color:#b45309!important;font-weight:600}'
+			+ '.layui-table-view tr[data-dsh-row-tone="red"],.layui-table-view tr[data-dsh-row-tone="red"] td{background-color:#fef2f2!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="red"]:hover,.layui-table-view tr[data-dsh-row-tone="red"].layui-table-hover,.layui-table-view tr[data-dsh-row-tone="red"]:hover td,.layui-table-view tr[data-dsh-row-tone="red"].layui-table-hover td{background-color:#fee2e2!important}'
+			+ '.layui-table-view tr[data-dsh-row-tone="red"] td[data-field="status_text"] .layui-table-cell,.layui-table-view tr[data-dsh-row-tone="red"] td[data-field="status"] .layui-table-cell{color:#dc2626!important;font-weight:600}');
 	}
 
 	function readListNumCopyMode() {
@@ -3186,6 +3334,45 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		}
 	}
 
+	function applyRowToneAttr(tr, tone) {
+		if (!tr || !tr.getAttribute) return;
+		var cur = String(tr.getAttribute('data-dsh-row-tone') || '');
+		if (tone) {
+			if (cur !== tone && tr.setAttribute) tr.setAttribute('data-dsh-row-tone', tone);
+		} else if (cur && tr.removeAttribute) {
+			tr.removeAttribute('data-dsh-row-tone');
+		}
+	}
+
+	/** 按状态列为邀约列表整行（含左右固定列）同步浅色底色与状态加粗。 */
+	function applyListRowTones(view) {
+		if (!view || !view.querySelector) return;
+		var mainBox = view.querySelector('.layui-table-main');
+		if (!mainBox || !mainBox.querySelectorAll) return;
+		var mainRows = mainBox.querySelectorAll('tbody tr');
+		if (!mainRows.length) mainRows = mainBox.querySelectorAll('tr');
+		var toneByIdx = {};
+		for (var i = 0; i < mainRows.length; i += 1) {
+			var tr = mainRows[i];
+			var stTd = tr.querySelector ? (tr.querySelector('td[data-field="status_text"]') || tr.querySelector('td[data-field="status"]')) : null;
+			var tone = listRowToneOfStatus(stTd ? stTd.textContent : '');
+			applyRowToneAttr(tr, tone);
+			var idx = tr.getAttribute ? tr.getAttribute('data-index') : null;
+			if (idx != null && idx !== '') toneByIdx[String(idx)] = tone;
+		}
+		var fixedBoxes = view.querySelectorAll ? view.querySelectorAll('.layui-table-fixed') : [];
+		for (var fi = 0; fi < fixedBoxes.length; fi += 1) {
+			var fRows = fixedBoxes[fi].querySelectorAll ? fixedBoxes[fi].querySelectorAll('.layui-table-body tr') : [];
+			for (var fr = 0; fr < fRows.length; fr += 1) {
+				var ftr = fRows[fr];
+				var fIdx = ftr.getAttribute ? ftr.getAttribute('data-index') : null;
+				if (fIdx != null && Object.prototype.hasOwnProperty.call(toneByIdx, String(fIdx))) {
+					applyRowToneAttr(ftr, toneByIdx[String(fIdx)]);
+				}
+			}
+		}
+	}
+
 	function applyListTableColumns() {
 		var mode = readListColMode();
 		var compact = mode === 'compact';
@@ -3228,6 +3415,7 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 			for (var r = 0; r < mainRows.length; r += 1) {
 				reorderTableCellsRow(mainRows[r], orderList, actionFields, compact);
 			}
+			applyListRowTones(view);
 			if (view.setAttribute) view.setAttribute('data-dsh-col-mode', mode);
 		} finally {
 			listTableReordering = false;
@@ -4429,7 +4617,7 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 
 	function queryListPage(meta, spec, curPage, pageSize) {
 		var dataJson = buildFilterJson(meta, spec);
-		var url = buildListDataUrl(meta, dataJson);
+		var url = buildListDataUrl(meta, dataJson, spec && spec.extraSql, spec && spec.orderBy);
 		return fetchListDataJson(url, {
 			'req.pager.summaryReq': {},
 			'req.pager.curPage': curPage || 1,
@@ -4534,6 +4722,33 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		writeCrossCache(cache);
 	}
 
+	/** 拉取单条记录的操作日志数组（优先复用会话 out_para_sign，失效时退回拉 Log HTML）。 */
+	function fetchEntryLogsById(id) {
+		var logPagerBody = { 'req.pager.summaryReq': {}, 'req.pager.curPage': 1, 'req.pager.pageSize': 50 };
+		var fetchByHtml = function () {
+			return siteFetch('/XianxiaZp/Interviewer/Log?id=' + encodeURIComponent(id), { credentials: 'same-origin' }).then(function (r) {
+				if (!r || r.ok === false) return '';
+				return r.text();
+			}).then(function (html) {
+				var logUrl = parseLogListDataUrlFromHtml(html);
+				if (!logUrl) return null;
+				var sign = extractLogOutParaSign(logUrl);
+				if (sign) saveLogOutParaSign(sign);
+				return fetchListDataJson(logUrl, logPagerBody);
+			});
+		};
+		if (cachedLogOutParaSign) {
+			var fastUrl = buildLogListDataUrlWithSign(cachedLogOutParaSign, id);
+			if (fastUrl) {
+				return fetchListDataJson(fastUrl, logPagerBody).catch(function () {
+					saveLogOutParaSign('');
+					return fetchByHtml();
+				});
+			}
+		}
+		return fetchByHtml();
+	}
+
 	/** 查询单条记录的日志 ListData（同会话复用 out_para_sign 省去重复拉 HTML，多条并发核对，已判定过的写入本地缓存）。 */
 	function fetchCrossMonthInvalidToValidCount(ids, monthStart, onProgress) {
 		var list = Array.isArray(ids) ? ids : [];
@@ -4559,34 +4774,9 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		}
 		if (!missing.length) return Promise.resolve({ count: validIds.length, ids: validIds, dates: validDates });
 
-		var logPagerBody = { 'req.pager.summaryReq': {}, 'req.pager.curPage': 1, 'req.pager.pageSize': 50 };
-		var fetchByHtml = function (id) {
-			return siteFetch('/XianxiaZp/Interviewer/Log?id=' + encodeURIComponent(id), { credentials: 'same-origin' }).then(function (r) {
-				if (!r || r.ok === false) return '';
-				return r.text();
-			}).then(function (html) {
-				var logUrl = parseLogListDataUrlFromHtml(html);
-				if (!logUrl) return null;
-				var sign = extractLogOutParaSign(logUrl);
-				if (sign) saveLogOutParaSign(sign);
-				return fetchListDataJson(logUrl, logPagerBody);
-			});
-		};
 		var doneCount = 0;
 		var checkOne = function (id) {
-			var req;
-			if (cachedLogOutParaSign) {
-				var fastUrl = buildLogListDataUrlWithSign(cachedLogOutParaSign, id);
-				req = fastUrl
-					? fetchListDataJson(fastUrl, logPagerBody).catch(function () {
-						saveLogOutParaSign('');
-						return fetchByHtml(id);
-					})
-					: fetchByHtml(id);
-			} else {
-				req = fetchByHtml(id);
-			}
-			return req.then(function (j) {
+			return fetchEntryLogsById(id).then(function (j) {
 				if (!j || !Array.isArray(j.data)) return;
 				var hitYmd = crossMonthValidYmd(j.data, monthStart);
 				cache[monthStart + ':' + id] = hitYmd || 0;
@@ -4621,6 +4811,85 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 				} catch (e) { /* ignore */ }
 			}
 			return { count: validIds.length, ids: validIds, dates: validDates };
+		});
+	}
+
+	/**
+	 * 核对目标月份 ym 内「状态为已培训/流失、modify_time 在本月、但 ruzhi_date 不在本月」的记录，
+	 * 再通过条目日志确认本月确实发生了「培训」或「流失」操作（按账号 + id + modifyTime 缓存）。
+	 */
+	function fetchMonthOffDateJoinEvents(meta, ym) {
+		var ymStr = String(ym || '').trim();
+		var sql = buildMonthOffDateJoinCandidatesSql(ymStr);
+		if (!meta || !sql) return Promise.resolve([]);
+		return queryListRows(meta, { extraSql: sql, orderBy: 'modify_time desc' }, { pageSize: 50 }).then(function (res) {
+			var candidates = collectOffDateJoinCandidates(res && res.rows, ymStr);
+			if (!candidates.length) return [];
+			var cache = readCrossCache();
+			var cacheDirty = false;
+			var accKey = currentAccountCacheKey();
+			var keyOf = function (c) {
+				return 'offdate:' + accKey + ':' + ymStr + ':' + c.id + ':' + c.modifyTime;
+			};
+			var hitsMap = {};
+			var missing = [];
+			for (var i = 0; i < candidates.length; i += 1) {
+				var c = candidates[i];
+				var cv = cache[keyOf(c)];
+				if (cv && typeof cv === 'object' && cv.opType) {
+					hitsMap[c.id] = cv;
+				} else if (cv === 0) {
+					// 已缓存明确排除（例如仅分厅/改备注）
+				} else {
+					missing.push(c);
+				}
+			}
+			var checkOne = function (c) {
+				return fetchEntryLogsById(c.id).then(function (j) {
+					if (!j || !Array.isArray(j.data)) return;
+					var ev = detectMonthJoinOrLostLogEvent(j.data, ymStr);
+					cache[keyOf(c)] = ev || 0;
+					cacheDirty = true;
+					if (ev) hitsMap[c.id] = ev;
+				}).catch(function () { /* 单条日志失败不缓存也不阻塞主流程 */ });
+			};
+			var runLogs;
+			if (!missing.length) {
+				runLogs = Promise.resolve();
+			} else if (!cachedLogOutParaSign && missing.length > 1) {
+				runLogs = checkOne(missing[0]).then(function () {
+					return Promise.all(missing.slice(1).map(checkOne));
+				});
+			} else {
+				runLogs = Promise.all(missing.map(checkOne));
+			}
+			return runLogs.then(function () {
+				if (cacheDirty) {
+					try {
+						var keys = Object.keys(cache);
+						if (keys.length > 260) {
+							for (var ki = 0; ki < keys.length - 260; ki += 1) delete cache[keys[ki]];
+						}
+						writeCrossCache(cache);
+					} catch (e) { /* ignore */ }
+				}
+				var out = [];
+				for (var ci = 0; ci < candidates.length; ci += 1) {
+					var cand = candidates[ci];
+					var ev = hitsMap[cand.id];
+					if (!ev) continue;
+					out.push({
+						id: cand.id,
+						numberCode: cand.numberCode,
+						name: cand.name,
+						opType: ev.opType,
+						opDate: ev.opDate || '',
+						ruzhiDate: cand.ruzhiDate || '',
+						modifyTime: cand.modifyTime || '',
+					});
+				}
+				return out;
+			});
 		});
 	}
 
@@ -4815,6 +5084,18 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 			+ '#dsh-home-root .dsh-card.purple{background:#f5f3ff;border-color:#ddd6fe}'
 			+ '#dsh-home-root .dsh-card-label{font-size:12px;color:#4b5563;margin-bottom:8px;font-weight:600}'
 			+ '#dsh-home-root .dsh-card-val-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}'
+			+ '#dsh-home-root .dsh-month-joined-row{align-items:center;gap:6px 8px}'
+			+ '#dsh-home-root .dsh-offdate-pills{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}'
+			+ '#dsh-home-root .dsh-offdate-pills:empty{display:none}'
+			+ '#dsh-home-root .dsh-offdate-pill{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.45;background:rgba(255,255,255,.88);border:1px solid #a7f3d0;color:#065f46;white-space:nowrap;transition:transform .14s ease,box-shadow .14s ease,background .14s ease,border-color .14s ease,color .14s ease}'
+			+ '#dsh-home-root .dsh-offdate-pill.is-lost{border-color:#fecaca;color:#b91c1c;background:rgba(255,255,255,.92)}'
+			+ '#dsh-home-root .dsh-offdate-pill[data-dsh-offdate-pill]{cursor:pointer}'
+			+ '#dsh-home-root .dsh-offdate-pill[data-dsh-offdate-pill]:not(.is-pill-active):hover{transform:translateY(-1px);box-shadow:0 3px 8px -2px rgba(5,150,105,.28);border-color:#059669;background:#fff}'
+			+ '#dsh-home-root .dsh-offdate-pill.is-lost[data-dsh-offdate-pill]:not(.is-pill-active):hover{box-shadow:0 3px 8px -2px rgba(220,38,38,.25);border-color:#dc2626}'
+			+ '#dsh-home-root .dsh-offdate-pill.is-pill-active{background:#059669;color:#fff;border-color:#047857}'
+			+ '#dsh-home-root .dsh-offdate-pill.is-pill-active[data-dsh-offdate-pill]:hover{transform:translateY(-1px);background:#047857;color:#fff;border-color:#065f46;box-shadow:0 3px 8px -2px rgba(5,150,105,.35)}'
+			+ '#dsh-home-root .dsh-offdate-pill.is-lost.is-pill-active{background:#dc2626;color:#fff;border-color:#b91c1c}'
+			+ '#dsh-home-root .dsh-offdate-pill.is-lost.is-pill-active[data-dsh-offdate-pill]:hover{transform:translateY(-1px);background:#b91c1c;color:#fff;border-color:#991b1b;box-shadow:0 3px 8px -2px rgba(220,38,38,.35)}'
 			+ '#dsh-home-root .dsh-card-val{font-size:28px;font-weight:700;color:#111827;line-height:1.1;font-variant-numeric:tabular-nums}'
 			+ '#dsh-home-root .dsh-card.accent .dsh-card-val{color:#1d4ed8}'
 			+ '#dsh-home-root .dsh-card.green .dsh-card-val{color:#047857}'
@@ -4896,6 +5177,8 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		runId: 0,
 		pendingCopyYm: '',
 		copyResetTimer: null,
+		splitList: false,
+		activeOffDateFilter: false,
 	};
 
 	function setDetailBtnState(text, autoRestore) {
@@ -5033,6 +5316,32 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		var mjLost = s.monthTrainLost !== null ? s.monthTrainLost : s.monthLost;
 		setText('dsh-hm-month-joined', dashState.monthLoading && s.monthJoined === null ? '…' : fmtVal(s.monthJoined));
 		setText('dsh-hm-month-joined-sub', s.monthJoined === null ? '培训日期：已培训 + 流失' : ('培训日期：已培训 ' + mjTrained + ' + 流失 ' + mjLost));
+		var offDateBox = byId(document, 'dsh-hm-month-offdate-pills');
+		if (offDateBox) {
+			var offList = Array.isArray(dashState.counts.monthOffDateJoins) ? dashState.counts.monthOffDateJoins : [];
+			offDateBox.textContent = '';
+			for (var oi = 0; oi < offList.length; oi += 1) {
+				var item = offList[oi];
+				if (!item || !item.name) continue;
+				var pill = document.createElement('span');
+				var isLostOp = item.opType === '流失';
+				pill.className = 'dsh-offdate-pill'
+					+ (isLostOp ? ' is-lost' : '')
+					+ (dashState.activeOffDateFilter ? ' is-pill-active' : '');
+				pill.textContent = item.name + '·' + (item.opType || '异动');
+				var tipParts = [];
+				if (item.numberCode) tipParts.push(item.numberCode);
+				tipParts.push('原培训日期：' + (item.ruzhiDate || '未填'));
+				tipParts.push('本月' + (item.opType || '操作') + '：' + (item.opDate || String(item.modifyTime || '').slice(0, 10)));
+				tipParts.push('不计入本月入职');
+				if (dashState.splitList) {
+					pill.setAttribute('data-dsh-offdate-pill', '1');
+					tipParts.push('点击在右侧查看全部此类异动');
+				}
+				pill.title = tipParts.join(' · ');
+				offDateBox.appendChild(pill);
+			}
+		}
 		setText('dsh-hm-month-join-rate', dashState.monthLoading && s.monthJoinRate === '—' ? '…' : s.monthJoinRate);
 		setText('dsh-hm-month-valid', dashState.monthLoading && s.monthValid === null ? '…' : fmtVal(s.monthValid));
 		setText('dsh-hm-month-valid-rate', dashState.monthLoading && s.monthValidRate === '—' ? '…' : s.monthValidRate);
@@ -5109,6 +5418,7 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		['monthDaily', 'obj'],
 		['monthCommunityRows', 'arr'],
 		['monthTruncatedNote', 'str'],
+		['monthOffDateJoins', 'arr'],
 	];
 
 	function pickMonthFieldVal(src, key, norm) {
@@ -5284,6 +5594,7 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 				tasks.push({ key: 'monthTrainAll', group: 'month', kind: 'trainAll', label: '月报 · 入职与跨月核对(培训日期)', withTrainAll: true, spec: { dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
 				tasks.push({ key: 'monthAll', group: 'month', kind: 'monthAll', label: '月报 · 整月到面明细与分社区统计', withMonthAll: true, spec: { dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
 			}
+			tasks.push({ key: 'monthOffDateJoins', group: 'month', kind: 'offDateJoins', label: '月报 · 非本月培训日异动核对' });
 		} else if (ctx.includeMonthDetail) {
 			// 「明细」合并跨月核对：与整月到面明细并发拉取，已判定的跨月候选命中本地缓存 0ms 跳过
 			tasks.push({ key: 'monthTrainAll', group: 'month', kind: 'trainAll', label: '月报 · 入职与跨月核对(培训日期)', withTrainAll: true, spec: { dateType: trainDt, dateFrom: ctx.mr.start, dateTo: ctx.mr.end } });
@@ -5433,6 +5744,9 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 			dashState.counts[t.key] = res;
 			if (t.group === 'month') dashState.counts.monthLoadedYm = dashState.month;
 		},
+		offDateJoins: function (res) {
+			dashState.counts.monthOffDateJoins = Array.isArray(res) ? res : [];
+		},
 	};
 
 	function loadDashboardData(scope, forceMeta, forceRefresh) {
@@ -5462,6 +5776,7 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 				dashState.counts.monthCrossValid = null;
 				dashState.counts.monthCrossNames = [];
 				dashState.counts.monthCrossDates = {};
+				dashState.counts.monthOffDateJoins = [];
 				dashState.counts.monthInvalidAttend = null;
 				dashState.counts.monthArrived = null;
 			}
@@ -5597,6 +5912,7 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 					queryListPage(meta, trainLostSpec, 1, 1),
 					hasIrFast ? queryListCount(meta, { interviewResult: '通过', dateFrom: mr.start, dateTo: mr.end }) : Promise.resolve(null),
 					hasIrFast ? queryListCount(meta, { interviewResult: '不通过', dateFrom: mr.start, dateTo: mr.end }) : Promise.resolve(null),
+					fetchMonthOffDateJoinEvents(meta, dashState.month).catch(function () { return null; }),
 				];
 
 				return Promise.all(probePromises).then(function (probes) {
@@ -5606,6 +5922,9 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 					var pTl = probes[2] || { count: 0, rows: [] };
 					var pPass = probes[3];
 					var pRej = probes[4];
+					if (Array.isArray(probes[5])) {
+						dashState.counts.monthOffDateJoins = probes[5];
+					}
 
 					var arrivedCount = Number(pArr.count || 0);
 					var trainTrainedCount = Number(pTt.count || 0);
@@ -5720,13 +6039,15 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 					dashState.statusText = '并发拉取整月明细（已完成 ' + donePages + '/' + totalPages + ' 页，已取 ' + accRows.length + '/' + totalCount + ' 条）…';
 					paintDashboard();
 				} : null;
-				var req = t.withRows
-					? queryListRows(meta, t.spec, { pageSize: 20 })
-					: ((t.withTrainAll || t.withTrainOnly)
-						? queryListRows(meta, t.spec, { pageSize: 30 })
-						: (t.withMonthAll
-							? queryListRows(meta, t.spec, { pageSize: 30, knownCount: ctx.knownMonthArrived, onPage: onPageProgress })
-							: queryListCount(meta, t.spec)));
+				var req = t.kind === 'offDateJoins'
+					? fetchMonthOffDateJoinEvents(meta, dashState.month).catch(function () { return []; })
+					: (t.withRows
+						? queryListRows(meta, t.spec, { pageSize: 20 })
+						: ((t.withTrainAll || t.withTrainOnly)
+							? queryListRows(meta, t.spec, { pageSize: 30 })
+							: (t.withMonthAll
+								? queryListRows(meta, t.spec, { pageSize: 30, knownCount: ctx.knownMonthArrived, onPage: onPageProgress })
+								: queryListCount(meta, t.spec))));
 				return req.then(function (res) {
 					if (dashState.runId !== runId) return;
 					var handler = DASH_TASK_HANDLERS[t.kind] || DASH_TASK_HANDLERS.count;
@@ -5782,6 +6103,8 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 		if (!pane) return;
 		stopChartReplay();
 		var splitList = Boolean(opts && opts.splitList);
+		dashState.splitList = splitList;
+		dashState.activeOffDateFilter = false;
 		ensureHomeStyles();
 		dashState.showChartLabels = readHomeChartLabels();
 		var user = currentUserName();
@@ -5937,7 +6260,10 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 							h('span', { className: 'dsh-rate-art-val', id: 'dsh-hm-month-join-rate', text: '—' }),
 						]),
 						h('div', { className: 'dsh-card-label', text: '入职' }),
-						h('div', { className: 'dsh-card-val', id: 'dsh-hm-month-joined', text: '—' }),
+						h('div', { className: 'dsh-card-val-row dsh-month-joined-row' }, [
+							h('div', { className: 'dsh-card-val', id: 'dsh-hm-month-joined', text: '—' }),
+							h('div', { className: 'dsh-offdate-pills', id: 'dsh-hm-month-offdate-pills' }),
+						]),
 						h('div', { className: 'dsh-card-foot', id: 'dsh-hm-month-joined-sub', text: '培训日期：已培训 + 流失' }),
 					]),
 					h('div', cardAttrs('accent', 'month-valid'), [
@@ -6065,11 +6391,16 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 			var splitIframeReady = false;
 			var pendingCardPayload = null;
 			var setActiveCardUi = function (cardKey) {
+				dashState.activeOffDateFilter = cardKey === 'month-offdate-joined';
 				if (!root || !root.querySelectorAll) return;
 				var cards = root.querySelectorAll('.dsh-card[data-dsh-card]');
 				for (var ci = 0; ci < cards.length; ci += 1) {
 					var k = String(cards[ci].getAttribute('data-dsh-card') || '');
 					setClassFlag(cards[ci], 'is-card-active', Boolean(cardKey && k === cardKey));
+				}
+				var pills = root.querySelectorAll('.dsh-offdate-pill[data-dsh-offdate-pill]');
+				for (var pi = 0; pi < pills.length; pi += 1) {
+					setClassFlag(pills[pi], 'is-pill-active', dashState.activeOffDateFilter);
 				}
 			};
 			var postCardFilterToSplit = function (payload) {
@@ -6107,29 +6438,55 @@ function rewriteListDataRequestParams(raw, extraSql, defaultOrderBy, forceDefaul
 
 			root.addEventListener('click', function (ev) {
 				var node = ev && ev.target ? ev.target : null;
+				var pillEl = null;
 				var cardEl = null;
 				while (node && node !== root) {
+					if (!pillEl && node.getAttribute && node.getAttribute('data-dsh-offdate-pill')) {
+						pillEl = node;
+						break;
+					}
 					if (node.getAttribute && node.getAttribute('data-dsh-card')) {
 						cardEl = node;
 						break;
 					}
 					node = node.parentElement || node.parentNode;
 				}
+				var ensureSplitOpen = function () {
+					if (!splitEnabled) {
+						splitEnabled = saveHomeSplit(true);
+						if (splitToggleBtn) splitToggleBtn.textContent = '取消分屏';
+						setClassFlag(splitWrap, 'is-single', false);
+						if (!splitIframe.getAttribute('src')) {
+							splitIframeReady = false;
+							splitIframe.setAttribute('src', splitIframe.getAttribute('data-src') || (LIST_PAGE_PATH + '?dsh_split=1'));
+						}
+						window.setTimeout(drawDashboardChart, 60);
+					}
+				};
+				if (pillEl) {
+					var offList = Array.isArray(dashState.counts.monthOffDateJoins) ? dashState.counts.monthOffDateJoins : [];
+					var offIds = [];
+					for (var oi = 0; oi < offList.length; oi += 1) {
+						if (offList[oi] && offList[oi].id) offIds.push(offList[oi].id);
+					}
+					var offSpec = buildOffDateJoinFilterSpec(offIds);
+					if (!offSpec) return;
+					ensureSplitOpen();
+					setActiveCardUi(offSpec.cardKey);
+					postCardFilterToSplit({
+						type: 'dsh-dash-card-filter',
+						cardKey: offSpec.cardKey,
+						fields: offSpec.fields,
+						extraSql: offSpec.extraSql,
+					});
+					return;
+				}
 				if (!cardEl) return;
 				var cardKey = String(cardEl.getAttribute('data-dsh-card') || '').trim();
 				if (!cardKey) return;
 				var spec = buildDashboardCardFilterSpec(cardKey, { month: dashState.month, day: dashState.day });
 				if (!spec) return;
-				if (!splitEnabled) {
-					splitEnabled = saveHomeSplit(true);
-					if (splitToggleBtn) splitToggleBtn.textContent = '取消分屏';
-					setClassFlag(splitWrap, 'is-single', false);
-					if (!splitIframe.getAttribute('src')) {
-						splitIframeReady = false;
-						splitIframe.setAttribute('src', splitIframe.getAttribute('data-src') || (LIST_PAGE_PATH + '?dsh_split=1'));
-					}
-					window.setTimeout(drawDashboardChart, 60);
-				}
+				ensureSplitOpen();
 				setActiveCardUi(cardKey);
 				postCardFilterToSplit({
 					type: 'dsh-dash-card-filter',
