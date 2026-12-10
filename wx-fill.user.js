@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.1.0
+// @version      3.1.1
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.1.0 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.1 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.1.0';
+	var VERSION = '3.1.1';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -1914,8 +1914,50 @@ function buildPostActionBody(draft, slot, cDate) {
 	return 'req.data_json=' + encodeURIComponent(jsonStr);
 }
 
-function pickSlotWithDateMode(dates, ask, now, dateMode, targetDate) {
+function isSlotFullConflictMessage(msg) {
+	var t = String(msg == null ? '' : msg).trim();
+	if (!t) return 'check';
+	if (/(重复|已存在|已经存在|已登记|已预约过|登录|超时|权限|不能为空|必填|格式|非法|无效|不存在)/.test(t)) {
+		return 'fatal';
+	}
+	if (/(上限|已满|约满|满员|名额|人数已|超出|不可约|时段已)/.test(t)) {
+		return 'full';
+	}
+	return 'check';
+}
+
+function pickSlotExcludingHours(rule, dayIndex, now, excludedMap) {
+	if (!rule || rule.ok === false) return slotOfDay(rule, dayIndex, now);
+	var ex = excludedMap && typeof excludedMap === 'object' ? excludedMap : null;
+	if (!ex || !Object.keys(ex).length) return slotOfDay(rule, dayIndex, now);
+	var dateStr = String(rule.date || '').trim();
+	var cap = Number(rule.cap || 0);
+	var origHours = Array.isArray(rule.hours) ? rule.hours : [];
+	var clonedHours = origHours.map(function (item) {
+		var hh = String(item && item.hour != null ? item.hour : '').padStart(2, '0');
+		var isEx = Boolean(ex[dateStr + '|' + hh] || ex['*|' + hh]);
+		var cnt = Number(item && item.count != null ? item.count : 0);
+		return {
+			hour: hh,
+			count: isEx ? Math.max(cnt, cap > 0 ? cap : 9999) : cnt,
+		};
+	});
+	var maskedRule = {
+		ok: true,
+		community: rule.community,
+		date: rule.date,
+		from: rule.from,
+		to: rule.to,
+		cap: rule.cap,
+		hours: clonedHours,
+	};
+	return slotOfDay(maskedRule, dayIndex, now);
+}
+
+function pickSlotWithDateMode(dates, ask, now, dateMode, targetDate, opts) {
 	var list = Array.isArray(dates) ? dates : [];
+	var o = opts && typeof opts === 'object' ? opts : {};
+	var excluded = o.excludedSlotKeys && typeof o.excludedSlotKeys === 'object' ? o.excludedSlotKeys : null;
 	var todayIso = list.length ? String(list[0] || '').trim() : '';
 	if (String(dateMode || '') === 'fixed') {
 		var td = String(targetDate || '').trim().slice(0, 10);
@@ -1939,7 +1981,9 @@ function pickSlotWithDateMode(dates, ask, now, dateMode, targetDate) {
 			}
 		}
 		return Promise.resolve(ask(td)).then(function (txt) {
-			var got = slotOfDay(parseRule(txt), dayIdx, dayIdx === 0 ? (now || {}) : {});
+			var rule = parseRule(txt);
+			if (rule && rule.ok && !rule.date) rule.date = td;
+			var got = pickSlotExcludingHours(rule, dayIdx, dayIdx === 0 ? (now || {}) : {}, excluded);
 			if (got && got.ok) {
 				if (!got.date) got.date = td;
 				got.rawText = String(txt || '');
@@ -1947,16 +1991,30 @@ function pickSlotWithDateMode(dates, ask, now, dateMode, targetDate) {
 			return got;
 		});
 	}
-	var textByDate = {};
-	return pickLazySlot(list, function (date) {
-		return Promise.resolve(ask(date)).then(function (txt) {
-			textByDate[date] = String(txt || '');
-			return textByDate[date];
+	var maxDays = Number(o.maxDays) > 0 ? Math.min(list.length, Math.floor(Number(o.maxDays))) : list.length;
+	var subDates = list.slice(0, maxDays);
+	if (!subDates.length) return Promise.resolve({ ok: false, error: '没有可查的日子' });
+	var reasons = [];
+	var step = function (i) {
+		var d = subDates[i];
+		return Promise.resolve(ask(d)).then(function (txt) {
+			var raw = String(txt || '');
+			var rule = parseRule(raw);
+			if (rule && rule.ok && !rule.date) rule.date = d;
+			var got = pickSlotExcludingHours(rule, i, i === 0 ? (now || {}) : {}, excluded);
+			if (got && got.ok) {
+				if (!got.date) got.date = d;
+				got.rawText = raw;
+				return got;
+			}
+			reasons.push((got && got.error) || (dayLabel(i) + '：排满了'));
+			if (i + 1 >= subDates.length) {
+				return { ok: false, error: '近 ' + subDates.length + ' 天都排满了（' + reasons.join('；') + '）' };
+			}
+			return step(i + 1);
 		});
-	}, now || {}).then(function (slot) {
-		if (slot && slot.ok) slot.rawText = textByDate[slot.date] || '';
-		return slot;
-	});
+	};
+	return step(0);
 }
 
 function evaluateScheduleTask(task, nowTs, maxLateMs) {
@@ -3863,7 +3921,10 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		}
 		return pickSlotWithDateMode(dates, function (date) {
 			return askCount(organizeId, date);
-		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() }, o.dateMode || 'auto', o.targetDate || '');
+		}, { date: dates[0], hour: now.getHours(), minute: now.getMinutes() }, o.dateMode || 'auto', o.targetDate || '', {
+			excludedSlotKeys: o.excludedSlotKeys || null,
+			maxDays: o.maxDays || 0,
+		});
 	}
 
 	function formFieldValues(doc) {
@@ -7167,6 +7228,9 @@ function summarizeScheduleQueue(tasks, nowTs) {
 	var QF_TAB_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 	var QF_MAX_LATE_MS = 10 * 60 * 1000;
 	var QF_LOCK_TTL_MS = 120 * 1000;
+	var QF_MAX_SLOT_RETRIES = 6;
+	var QF_BATCH_GAP_MS = 150;
+	var QF_RETRY_GAP_MS = 120;
 
 	var qfFormMeta = null;
 	var qfFormMetaPromise = null;
@@ -7177,6 +7241,8 @@ function summarizeScheduleQueue(tasks, nowTs) {
 	var qfWakeLock = null;
 	var qfActiveHost = null;
 	var qfActiveRenderers = [];
+	var qfLookupQueue = [];
+	var qfLookupBusy = false;
 
 	function qfQueueKey() {
 		return QF_QUEUE_KEY_PREFIX + currentAccountCacheKey();
@@ -7478,7 +7544,55 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		return changed;
 	}
 
-	function qfExecuteSingleTask(task) {
+	function qfEnqueueNumberLookup(taskId, draft, cDate) {
+		qfLookupQueue.push({ taskId: taskId, draft: draft, cDate: cDate });
+		if (qfLookupBusy) return;
+		qfLookupBusy = true;
+		var drain = function () {
+			if (!qfLookupQueue.length) {
+				qfLookupBusy = false;
+				return;
+			}
+			var job = qfLookupQueue.shift();
+			qfLookupCreatedNumberCode(job.draft, job.cDate).then(function (code) {
+				qfUpdateTask(job.taskId, {
+					numberCode: code || '',
+					lookupPending: false,
+				});
+			}).catch(function () {
+				qfUpdateTask(job.taskId, { lookupPending: false });
+			}).then(function () {
+				window.setTimeout(drain, 200);
+			});
+		};
+		window.setTimeout(drain, 300);
+	}
+
+	function qfVerifySlotReallyFull(organizeId, slot) {
+		return askCount(organizeId, slot.date).then(function (txt) {
+			var rule = parseRule(txt);
+			if (!rule || rule.ok === false) return true;
+			var targetHour = String(slot.hour || '').padStart(2, '0');
+			var hNum = parseInt(targetHour, 10);
+			if (!Number.isFinite(hNum)) return false;
+			var winFrom = Number(rule.from);
+			var winTo = Number(rule.to);
+			if (Number.isFinite(winFrom) && Number.isFinite(winTo) && winTo > winFrom && (hNum < winFrom || hNum >= winTo)) {
+				return true;
+			}
+			var hours = Array.isArray(rule.hours) ? rule.hours : [];
+			for (var i = 0; i < hours.length; i += 1) {
+				if (String(hours[i].hour || '').padStart(2, '0') === targetHour) {
+					return Number(hours[i].count || 0) >= Number(rule.cap || 0);
+				}
+			}
+			return true;
+		}).catch(function () {
+			return false;
+		});
+	}
+
+	function qfExecuteSingleTask(task, batchMeta) {
 		var taskId = task.id;
 		return qfAcquireTaskLock(taskId).then(function (gotLock) {
 			if (!gotLock) return;
@@ -7488,47 +7602,90 @@ function summarizeScheduleQueue(tasks, nowTs) {
 				qfReleaseTaskLock(taskId);
 				return;
 			}
-			qfUpdateTask(taskId, { status: 'running', error: '', startedAt: Date.now() });
+			qfUpdateTask(taskId, { status: 'running', error: '', runningNote: '正在查空档并提交…', retryCount: 0, startedAt: Date.now() });
 			var draft = latest.draft || {};
 			var cDate = today();
-			return qfCheckSessionAlive().then(function (meta) {
-				return nearestSlot(draft.organize_id, {
-					dateMode: draft.dateMode || 'auto',
-					targetDate: draft.targetDate || '',
-				}).then(function (slot) {
-					if (!slot || !slot.ok) {
-						throw new Error((slot && slot.error) || '未找到可约空档');
-					}
-					var body = buildPostActionBody(draft, slot, cDate);
-					return siteFetch(meta.postActionUrl, {
-						method: 'POST',
-						credentials: 'same-origin',
-						headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-						body: body,
-					}).then(function (r) {
-						if (r && r.ok === false) throw new Error('提交接口 HTTP ' + r.status);
-						return r.json();
-					}).then(function (j) {
-						if (!j || j.code !== 0) {
-							throw new Error((j && j.msg) || '提交被站点拒绝');
+			var excludedSlotKeys = {};
+			var retryCount = 0;
+
+			var metaPromise = batchMeta ? Promise.resolve(batchMeta) : qfCheckSessionAlive();
+			return metaPromise.then(function (meta) {
+				var attempt = function () {
+					return nearestSlot(draft.organize_id, {
+						dateMode: draft.dateMode || 'auto',
+						targetDate: draft.targetDate || '',
+						excludedSlotKeys: excludedSlotKeys,
+						// 抢号通常只开放当天：auto 模式下当天全满后最多只多探次日 1 天，未开放即放弃
+						maxDays: draft.dateMode === 'fixed' ? 1 : 2,
+					}).then(function (slot) {
+						if (!slot || !slot.ok) {
+							var errMsg = (slot && slot.error) || '未找到可约空档';
+							if (retryCount > 0) errMsg = '已冲突换档重试 ' + retryCount + ' 次，仍无可用空档（' + errMsg + '）';
+							throw new Error(errMsg);
 						}
-						var slotText = slot.date + ' ' + slot.hour + ':' + slot.minute;
-						return qfLookupCreatedNumberCode(draft, cDate).then(function (code) {
-							qfUpdateTask(taskId, {
-								status: 'success',
-								resultSlot: slotText,
-								numberCode: code || '',
-								error: '',
-								executedAt: Date.now(),
+						var body = buildPostActionBody(draft, slot, cDate);
+						return siteFetch(meta.postActionUrl, {
+							method: 'POST',
+							credentials: 'same-origin',
+							headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+							body: body,
+						}).then(function (r) {
+							if (r && r.ok === false) throw new Error('提交接口 HTTP ' + r.status + '（为防重复未自动重试）');
+							return r.json();
+						}).then(function (j) {
+							if (j && j.code === 0) {
+								var slotText = slot.date + ' ' + slot.hour + ':' + slot.minute;
+								qfUpdateTask(taskId, {
+									status: 'success',
+									resultSlot: slotText,
+									numberCode: '',
+									lookupPending: true,
+									retryCount: retryCount,
+									runningNote: '',
+									error: '',
+									executedAt: Date.now(),
+								});
+								console.log('[邀约助手·定时抢号] 提交成功：' + (draft.communityName || draft.organize_id) + ' ' + slotText
+									+ (retryCount > 0 ? ('（冲突换档 ' + retryCount + ' 次）') : ''));
+								// 异步后台回查序号，绝不阻塞同批次下一条抢号
+								qfEnqueueNumberLookup(taskId, draft, cDate);
+								return;
+							}
+							var serverMsg = (j && j.msg) ? String(j.msg) : '提交被站点拒绝';
+							var kind = isSlotFullConflictMessage(serverMsg);
+							if (kind === 'fatal' || retryCount >= QF_MAX_SLOT_RETRIES) {
+								var finalErr = retryCount > 0 ? ('重试 ' + retryCount + ' 次后失败：' + serverMsg) : serverMsg;
+								throw new Error(finalErr);
+							}
+							var confirmFull = kind === 'full'
+								? Promise.resolve(true)
+								: qfVerifySlotReallyFull(draft.organize_id, slot);
+							return confirmFull.then(function (reallyFull) {
+								if (!reallyFull) {
+									throw new Error(serverMsg + '（非时段满员冲突，为防重复未重试）');
+								}
+								excludedSlotKeys[slot.date + '|' + slot.hour] = true;
+								retryCount += 1;
+								qfUpdateTask(taskId, {
+									retryCount: retryCount,
+									runningNote: slot.hour + ':00 已满，正在第 ' + retryCount + ' 次换档补抢…',
+								});
+								return new Promise(function (resolve, reject) {
+									window.setTimeout(function () {
+										attempt().then(resolve, reject);
+									}, QF_RETRY_GAP_MS);
+								});
 							});
-							console.log('[邀约助手·定时抢号] 提交成功：' + (draft.communityName || draft.organize_id) + ' ' + slotText + (code ? (' 序号 ' + code) : ''));
 						});
 					});
-				});
+				};
+				return attempt();
 			}).catch(function (err) {
 				var msg = String(err && err.message ? err.message : err || '未知错误');
 				qfUpdateTask(taskId, {
 					status: 'failed',
+					retryCount: retryCount,
+					runningNote: '',
 					error: msg,
 					executedAt: Date.now(),
 				});
@@ -7568,18 +7725,39 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		if (qfExecuting || !dueTasks.length) return;
 		dueTasks.sort(function (a, b) { return Number(a.runAtTs) - Number(b.runAtTs); });
 		qfExecuting = true;
-		var runNext = function (idx) {
-			if (idx >= dueTasks.length) {
-				qfExecuting = false;
-				return;
+		// 整批连抢只在开头检验一次登录态，后续复用 meta 以压缩耗时
+		qfCheckSessionAlive().then(function (batchMeta) {
+			var runNext = function (idx) {
+				if (idx >= dueTasks.length) {
+					qfExecuting = false;
+					return;
+				}
+				qfExecuteSingleTask(dueTasks[idx], batchMeta).then(function () {
+					if (idx + 1 >= dueTasks.length) {
+						qfExecuting = false;
+						return;
+					}
+					window.setTimeout(function () { runNext(idx + 1); }, QF_BATCH_GAP_MS);
+				}).catch(function () {
+					if (idx + 1 >= dueTasks.length) {
+						qfExecuting = false;
+						return;
+					}
+					window.setTimeout(function () { runNext(idx + 1); }, QF_BATCH_GAP_MS);
+				});
+			};
+			runNext(0);
+		}).catch(function (err) {
+			var msg = String(err && err.message ? err.message : err || '登录已过期，请重新登录');
+			for (var k = 0; k < dueTasks.length; k += 1) {
+				qfUpdateTask(dueTasks[k].id, {
+					status: 'failed',
+					error: msg,
+					executedAt: Date.now(),
+				});
 			}
-			qfExecuteSingleTask(dueTasks[idx]).then(function () {
-				window.setTimeout(function () { runNext(idx + 1); }, 600);
-			}).catch(function () {
-				window.setTimeout(function () { runNext(idx + 1); }, 600);
-			});
-		};
-		runNext(0);
+			qfExecuting = false;
+		});
 	}
 
 	function qfStartScheduler() {
@@ -7971,9 +8149,13 @@ function summarizeScheduleQueue(tasks, nowTs) {
 				if (item.status === 'pending') {
 					metaTxt = '预定 ' + qfFormatReadableTime(item.runAtTs) + ' · 倒计时 ' + formatCountdown(item.runAtTs - nowTs);
 				} else if (item.status === 'running') {
-					metaTxt = '正在查空档并提交…';
+					metaTxt = item.runningNote || '正在查空档并提交…';
 				} else if (item.status === 'success') {
-					metaTxt = '✓ 抢号成功：' + (item.resultSlot || '—') + (item.numberCode ? (' · 序号 ' + item.numberCode) : '（序号待列表刷新）');
+					var retryTag = Number(item.retryCount) > 0 ? ('（冲突换档 ' + item.retryCount + ' 次）') : '';
+					var numTag = item.numberCode
+						? (' · 序号 ' + item.numberCode)
+						: (item.lookupPending ? ' · 序号回查中…' : '（序号待列表刷新）');
+					metaTxt = '✓ 抢号成功：' + (item.resultSlot || '—') + retryTag + numTag;
 				} else if (item.status === 'expired') {
 					metaTxt = '⏱ 已过期：' + (item.error || '错过预定时间');
 				} else {
