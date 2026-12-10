@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.1.2
+// @version      3.1.3
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.1.2 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.3 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.1.2';
+	var VERSION = '3.1.3';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -7563,7 +7563,8 @@ function cycleNextOptionValue(options, currentValue) {
 	function qfNextMidnightTs(secOffset) {
 		var d = new Date();
 		d.setDate(d.getDate() + 1);
-		d.setHours(0, 0, Number(secOffset) || 2, 0);
+		var sec = Number.isFinite(Number(secOffset)) ? Number(secOffset) : 0;
+		d.setHours(0, 0, sec, 0);
 		return d.getTime();
 	}
 
@@ -8569,13 +8570,11 @@ function cycleNextOptionValue(options, currentValue) {
 			step: '1',
 			className: 'dsh-input',
 			id: 'dsh-qf-runat',
-			value: qfFormatDateTimeLocal(qfNextMidnightTs(2)),
+			value: qfFormatDateTimeLocal(qfNextMidnightTs(0)),
 			css: 'width:186px',
 		});
-		var quick002Btn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '明晨 00:00:02' });
-		var quick005Btn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '明晨 00:00:05' });
-		quick002Btn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(2)); });
-		quick005Btn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(5)); });
+		var quickMidnightBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '明晨 00:00:00' });
+		quickMidnightBtn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(0)); });
 
 		var fillNowBtn = qfEl('button', { type: 'button', className: 'dsh-btn primary', id: 'dsh-qf-fill-now', text: '立即一键填表' });
 		var addQueueBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-qf-btn-amber', id: 'dsh-qf-add-queue', text: '加入定时抢号队列' });
@@ -8833,8 +8832,7 @@ function cycleNextOptionValue(options, currentValue) {
 				qfEl('div', { className: 'dsh-qf-inline' }, [
 					qfEl('span', { css: 'font-size:11px;color:#64748b;font-weight:600', text: '抢号时间：' }),
 					runAtInp,
-					quick002Btn,
-					quick005Btn,
+					quickMidnightBtn,
 				]),
 				qfEl('div', { className: 'dsh-qf-inline' }, [
 					clearFormBtn,
