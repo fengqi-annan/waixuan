@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.1.1
+// @version      3.1.2
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.1.1 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.2 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.1.1';
+	var VERSION = '3.1.2';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -2078,6 +2078,126 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		nextTask: nextTask,
 		nextDelayMs: nextDelayMs,
 	};
+}
+
+function matchPlaceQuery(label, query) {
+	var text = String(label == null ? '' : label).trim();
+	var q = String(query == null ? '' : query).trim().toLowerCase().replace(/\s+/g, '');
+	if (!q) return 100;
+	if (!text) return 0;
+	var lower = text.toLowerCase();
+	if (lower === q) return 1000;
+	if (lower.indexOf(q) === 0) return 900;
+	if (lower.indexOf(q) >= 0) return 800;
+
+	var dict = 'an:安鞍|ao:澳|ba:巴霸|bai:百白|ban:班板|bang:蚌|bao:保包宝|bei:北贝|ben:本|bi:毕|bin:滨宾|bo:播波博亳|bu:部步|'
+		+ 'cang:沧|cao:曹|cha:茶|chan:禅|chang:常长昌厂场|chao:巢潮朝|chen:郴陈|cheng:成城澄|chi:池赤|chong:重崇|chu:滁楚|chuan:川传|chun:春|'
+		+ 'ci:慈|cong:从|da:大达|dai:代戴|dan:丹单|dang:当|dao:岛道|de:德|deng:登|di:地第帝|dian:店电|ding:定鼎|dong:东董|du:都杜度|dui:对|'
+		+ 'en:恩|er:二尔|fa:发|fan:番樊|fang:坊房方|fei:肥飞|fen:分汾|feng:丰凤奉峰风|fo:佛|fu:富福阜抚府扶|gan:赣甘|gang:港刚钢|gao:高|'
+		+ 'ge:葛格|gong:拱公工宫|gu:古姑固谷|gua:瓜|guan:关官观莞馆|guang:广光|gui:贵桂归|guo:国果|ha:哈|hai:海|han:汉邗邯韩涵|hang:杭|'
+		+ 'hao:豪好|he:合河菏鹤和贺|hei:黑|heng:衡横|hong:弘红洪鸿虹|hou:后候|hu:湖呼沪虎|hua:华花化|huai:淮怀|huan:环欢|huang:黄皇|hui:惠徽汇会|'
+		+ 'ji:基济吉集际冀鸡即|jia:嘉佳家加|jian:建简健|jiang:江姜|jiao:焦胶交|jie:街界节|jin:金津锦进近晋|jing:京景荆经精井|jiu:九酒|ju:句居聚|'
+		+ 'jun:军君|ka:卡|kai:开凯|kan:看|kang:康|kao:考|ke:科客|ken:肯|kong:空控|kou:口|ku:库|kua:跨|kuai:快|kuan:宽|kun:昆|la:拉|lai:莱来|'
+		+ 'lan:兰岚蓝|lang:廊朗|lao:老劳|le:乐勒|lei:雷|li:里历丽利立理李力|lian:莲连联|liang:梁良凉|liao:聊辽|lin:临林琳|ling:陵灵岭领|'
+		+ 'liu:柳六刘|long:龙隆|lou:楼娄|lu:庐卢鲁路陆鹿|luan:滦六|lun:伦|luo:洛罗|lv:吕绿|ma:马码|mai:麦买|man:满曼|mang:芒|mao:茂贸|'
+		+ 'mei:梅美媒|men:门|meng:蒙梦|mi:密米|mian:绵面|miao:庙|min:民闽|ming:明名|mo:莫墨|mou:谋|mu:目木牧|na:那纳|nan:南|nei:内|'
+		+ 'neng:能|ni:尼|nian:年|ning:宁凝|niu:牛|nong:农|nu:怒|nuan:暖|nv:女|ou:欧|pa:帕|pai:派|pan:盘潘|pang:庞|pao:跑|pei:培沛|'
+		+ 'peng:彭蓬鹏|pi:邳皮|pian:片|piao:票|pin:品|ping:平坪萍|po:坡|pu:浦普濮蒲|qi:齐栖启期旗|qian:千潜迁前钱|qiang:强|qiao:桥乔|'
+		+ 'qie:切|qin:秦钦勤|qing:青清庆轻|qiong:琼|qiu:丘秋|qu:区曲衢渠|quan:泉全|que:确|qun:群|ran:燃|rang:让|rao:饶|re:热|ren:仁人任|'
+		+ 'ri:日|rong:荣融容榕|rou:柔|ru:如乳|ruan:软|rui:瑞|run:润|ruo:若|sa:萨|sai:赛|san:三|sang:桑|sao:扫|se:色|sen:森|sha:沙厦|'
+		+ 'shan:山汕善陕|shang:商上尚|shao:绍韶少|she:社涉|shen:沈深申神|sheng:省盛圣胜|shi:市石十时世实师|shou:寿首|shu:蜀书树舒|shua:刷|'
+		+ 'shuai:帅|shuan:栓|shuang:双|shui:水|shun:顺|shuo:硕|si:四思司斯|song:松宋|su:苏宿肃|suan:算|sui:随遂绥|sun:孙|suo:所索|'
+		+ 'ta:塔|tai:泰台太|tan:潭谈坦|tang:唐塘堂|tao:桃陶|te:特|teng:滕腾|ti:体提|tian:天田|tiao:条|tie:铁|ting:厅亭停|tong:通同铜桐统|'
+		+ 'tou:头|tu:图土涂|tuan:团|tui:推|tun:屯|tuo:托拓|wa:瓦|wai:外|wan:万湾皖完|wang:王望旺网|wei:潍威卫维伟未|wen:温文闻稳|weng:翁|'
+		+ 'wo:沃|wu:武无芜吴五乌梧|xi:西锡溪希熙喜|xia:下厦峡夏|xian:仙咸县现先线|xiang:湘襄香乡祥向|xiao:萧孝小晓|xie:协谢|xin:新信欣鑫辛|'
+		+ 'xing:兴星行形|xiong:雄|xiu:秀修|xu:徐许旭|xuan:宣轩|xue:雪学|xun:旬讯|ya:雅亚|yan:雁盐烟延严岩沿颜|yang:扬阳杨央养|yao:姚耀邀|'
+		+ 'ye:业叶野|yi:怡宜义沂益伊仪一亿易|yin:银音印阴|ying:营英鹰迎影|yong:永雍|you:优友游邮|yu:于余玉郁渝榆宇御育|yuan:源园元原远院|'
+		+ 'yue:越月粤悦|yun:云运韵|za:杂|zai:在载|zan:赞|zang:藏|zao:枣造|ze:泽则|zei:贼|zen:怎|zeng:增|zha:闸|zhai:寨宅|zhan:湛展站|'
+		+ 'zhang:张章漳长|zhao:肇招照赵|zhe:浙哲|zhen:镇振真珍|zheng:郑正政争|zhi:直芝知智之治|zhong:中钟忠众|zhou:州周舟洲|zhu:住株珠主竹筑|'
+		+ 'zhua:抓|zhuan:专转|zhuang:庄装|zhui:追|zhun:准|zhuo:卓|zi:淄自资紫子|zong:总宗综|zou:邹走|zu:组足族|zuan:钻|zui:最|zun:遵|zuo:左作座';
+	var map = {};
+	var parts = dict.split('|');
+	for (var i = 0; i < parts.length; i += 1) {
+		var p = parts[i];
+		var sep = p.indexOf(':');
+		if (sep <= 0) continue;
+		var py = p.slice(0, sep);
+		var chars = p.slice(sep + 1);
+		for (var j = 0; j < chars.length; j += 1) {
+			var ch = chars.charAt(j);
+			if (!map[ch]) map[ch] = py;
+		}
+	}
+	var full = '';
+	var abbr = '';
+	for (var k = 0; k < text.length; k += 1) {
+		var c = text.charAt(k);
+		var hit = map[c];
+		if (hit) {
+			full += hit;
+			abbr += hit.charAt(0);
+		} else if (/[a-z0-9]/i.test(c)) {
+			var lc = c.toLowerCase();
+			full += lc;
+			abbr += lc;
+		}
+	}
+	if (abbr && abbr === q) return 750;
+	if (abbr && abbr.indexOf(q) === 0) return 700;
+	if (full && full.indexOf(q) === 0) return 650;
+	if (abbr && abbr.indexOf(q) >= 0) return 600;
+	if (full && full.indexOf(q) >= 0) return 550;
+	// 有序子序列模糊匹配（例如 hzsq 命中 hzbjsq）
+	var isSubseq = function (hay, needle) {
+		if (!hay || !needle) return false;
+		var pos = 0;
+		for (var x = 0; x < needle.length; x += 1) {
+			var found = hay.indexOf(needle.charAt(x), pos);
+			if (found < 0) return false;
+			pos = found + 1;
+		}
+		return true;
+	};
+	if (isSubseq(abbr, q)) return 450;
+	if (isSubseq(full, q)) return 350;
+	return 0;
+}
+
+function sortPlaceOptionsWithPins(options, pinnedValues) {
+	var list = Array.isArray(options) ? options : [];
+	var pins = Array.isArray(pinnedValues) ? pinnedValues : [];
+	var pinRank = {};
+	for (var i = 0; i < pins.length; i += 1) {
+		var pv = String(pins[i] == null ? '' : pins[i]).trim();
+		if (pv && pinRank[pv] == null) pinRank[pv] = i;
+	}
+	var pinned = [];
+	var rest = [];
+	for (var j = 0; j < list.length; j += 1) {
+		var it = list[j];
+		if (!it || !String(it.value || '').trim()) continue;
+		var v = String(it.value).trim();
+		var item = { value: v, label: String(it.label || v).trim(), pinned: pinRank[v] != null };
+		if (item.pinned) pinned.push(item);
+		else rest.push(item);
+	}
+	pinned.sort(function (a, b) { return pinRank[a.value] - pinRank[b.value]; });
+	return pinned.concat(rest);
+}
+
+function cycleNextOptionValue(options, currentValue) {
+	var list = Array.isArray(options) ? options : [];
+	if (!list.length) return '';
+	var cur = String(currentValue == null ? '' : currentValue).trim();
+	var idx = -1;
+	for (var i = 0; i < list.length; i += 1) {
+		if (String(list[i].value || '').trim() === cur) {
+			idx = i;
+			break;
+		}
+	}
+	var nextIdx = idx < 0 ? 0 : ((idx + 1) % list.length);
+	return String(list[nextIdx].value || '').trim();
 }
 
 	/* ==================================================================
@@ -4158,6 +4278,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 					if (wEntry.formTimer) window.clearInterval(wEntry.formTimer);
 					if (wEntry.slotTimer) window.clearInterval(wEntry.slotTimer);
 					if (wEntry.focusTimer) window.clearInterval(wEntry.focusTimer);
+					if (wEntry.placeComboTimer) window.clearInterval(wEntry.placeComboTimer);
 				}
 				watchersList.splice(wi, 1);
 			}
@@ -4171,7 +4292,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 			if (watchersList[i].doc === doc) { entry = watchersList[i]; break; }
 		}
 		if (!entry) {
-			entry = { doc: doc, formTimer: null, slotTimer: null, focusTimer: null };
+			entry = { doc: doc, formTimer: null, slotTimer: null, focusTimer: null, placeComboTimer: null };
 			watchersList.push(entry);
 		}
 		if (entry[key]) window.clearInterval(entry[key]);
@@ -4341,6 +4462,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 				console.log('[邀约助手] 写进去 ' + stats.written + ' 栏；这一页上没有的字段：', stats.missing);
 				report(slot, data, names);
 				watchForm(doc, data, names);
+				if (typeof enhanceNativeFormPlaceSelects === 'function') enhanceNativeFormPlaceSelects(doc);
 				if (slot.rawText) writeCountLabel(doc, slot.rawText);
 				refreshCount(doc, slot.rawText);
 				ensureFocusSubmit(doc);
@@ -4561,6 +4683,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 			+ ' 性别=' + FIXED.gender + ' 登记日期=' + now + '，基地/社区留白）；这一页上没有的：', stats.missing);
 		watchForm(doc, want, {});
 		watchSlot(doc);
+		if (typeof enhanceNativeFormPlaceSelects === 'function') enhanceNativeFormPlaceSelects(doc);
 	}
 
 	/** 监听手动打开「新增」；工作台接管时跳过，绝不覆盖工作台数据。 */
@@ -6517,6 +6640,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 			className: 'dsh-btn dsh-btn-sm',
 			text: splitEnabled ? '取消分屏' : '显示分屏',
 		}) : null;
+		var qfHost = splitList ? h('div', { id: 'dsh-hm-quickfill-host' }) : null;
 		var root = h('div', { id: 'dsh-home-root', className: dashState.showChartLabels ? '' : 'dsh-hide-nums' }, [
 			h('div', { className: 'dsh-hd' }, [
 				h('div', { className: 'dsh-hd-left' }, [
@@ -6550,8 +6674,8 @@ function summarizeScheduleQueue(tasks, nowTs) {
 						h('span', { id: 'dsh-hm-month-status', className: 'dsh-sec-hint', text: '' }),
 					]),
 					h('div', { className: 'dsh-ctrl' }, [
-						h('span', { css: 'font-size:12px;color:#6b7280', title: '打开「新增」表单时自动预填的面试岗位，不影响月报统计范围', text: '默认岗位：' }),
-						postSelect,
+						!splitList ? h('span', { css: 'font-size:12px;color:#6b7280', title: '打开「新增」表单时自动预填的面试岗位，不影响月报统计范围', text: '默认岗位：' }) : null,
+						!splitList ? postSelect : null,
 						h('span', { css: 'font-size:12px;color:#6b7280', text: '目标：' }),
 						goalInput,
 						h('span', { css: 'font-size:12px;color:#6b7280', text: '面试月份：' }),
@@ -6612,7 +6736,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 					mkCard('red', '无效', 'dsh-hm-day-invalid', '状态 = 无效到面', 'dsh-hm-day-invalid-sub', 'day-invalid'),
 				]),
 			]),
-			splitList ? h('div', { id: 'dsh-hm-quickfill-host' }) : null,
+			qfHost,
 			h('div', { id: 'dsh-hm-chart-wrap', className: 'dsh-chart-area' }, [
 				h('div', { className: 'dsh-chart-keys' }, [
 					h('span', { className: 'dsh-chart-key--effect', text: '累计有效' }),
@@ -6642,7 +6766,6 @@ function summarizeScheduleQueue(tasks, nowTs) {
 				splitRight,
 			]);
 			pane.appendChild(splitWrap);
-			var qfHost = byId(document, 'dsh-hm-quickfill-host');
 			if (qfHost && typeof mountQuickFillSection === 'function') {
 				mountQuickFillSection(qfHost);
 			}
@@ -7225,6 +7348,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 
 	var QF_QUEUE_KEY_PREFIX = 'wx-invite-helper-snipe-queue:';
 	var QF_LOCK_KEY_PREFIX = 'wx-invite-helper-snipe-lock:';
+	var QF_PIN_KEY_PREFIX = 'wx-invite-helper-pin-';
 	var QF_TAB_ID = 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
 	var QF_MAX_LATE_MS = 10 * 60 * 1000;
 	var QF_LOCK_TTL_MS = 120 * 1000;
@@ -7343,7 +7467,8 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		var el = document.createElement(tag);
 		if (attrs) {
 			Object.keys(attrs).forEach(function (k) {
-				if (k === 'text') el.textContent = attrs[k];
+				if (k === 'id') el.id = attrs[k];
+				else if (k === 'text') el.textContent = attrs[k];
 				else if (k === 'className') el.className = attrs[k];
 				else if (k === 'css') el.style.cssText = attrs[k];
 				else if (k === 'value') el.value = attrs[k];
@@ -7814,6 +7939,506 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		hostBody.appendChild(mask);
 	}
 
+	function qfPinKey(kind) {
+		return QF_PIN_KEY_PREFIX + String(kind || 'base') + ':' + currentAccountCacheKey();
+	}
+
+	function qfReadPins(kind) {
+		var raw = lsJson(qfPinKey(kind), []);
+		return Array.isArray(raw) ? raw.map(function (v) { return String(v || '').trim(); }).filter(Boolean) : [];
+	}
+
+	function qfTogglePin(kind, val) {
+		var v = String(val || '').trim();
+		if (!v) return qfReadPins(kind);
+		var pins = qfReadPins(kind);
+		var idx = pins.indexOf(v);
+		if (idx >= 0) pins.splice(idx, 1);
+		else pins.unshift(v);
+		try {
+			if (window.localStorage) window.localStorage.setItem(qfPinKey(kind), JSON.stringify(pins.slice(0, 40)));
+		} catch (e) { /* ignore */ }
+		return pins;
+	}
+
+	function ensurePlaceComboStyles(doc) {
+		var targetDoc = doc || document;
+		if (!targetDoc || !targetDoc.head) return;
+		if (targetDoc.getElementById && targetDoc.getElementById('dsh-place-combo-styles')) return;
+		var st = targetDoc.createElement('style');
+		st.id = 'dsh-place-combo-styles';
+		st.textContent = ''
+			+ '.dsh-pc-wrap{position:relative;width:100%;box-sizing:border-box}'
+			+ '.dsh-pc-input{width:100%;box-sizing:border-box;padding:5px 24px 5px 8px;font-size:12px;line-height:1.45;border:1px solid rgba(15,23,42,.15);border-radius:7px;background:#fff;color:#111827;outline:none;transition:border-color .15s ease,box-shadow .15s ease}'
+			+ '.dsh-pc-input:focus{border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.16)}'
+			+ '.dsh-pc-input.is-native{height:38px;padding:0 28px 0 10px;font-size:14px;border-color:#e6e6e6;border-radius:2px}'
+			+ '.dsh-pc-arrow{position:absolute;right:8px;top:50%;transform:translateY(-50%);pointer-events:none;font-size:10px;color:#94a3b8}'
+			+ '.dsh-pc-pop{position:absolute;left:0;top:calc(100% + 4px);z-index:99999;min-width:max(100%,300px);max-width:440px;max-height:286px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:9px;box-shadow:0 12px 28px rgba(15,23,42,.16);padding:8px;box-sizing:border-box;display:none}'
+			+ '.dsh-pc-pop.is-open{display:block}'
+			+ '.dsh-pc-tip{font-size:11px;color:#64748b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:6px}'
+			+ '.dsh-pc-sec-lbl{font-size:11px;font-weight:700;color:#b45309;margin:4px 0 4px 2px}'
+			+ '.dsh-pc-sec-lbl.is-all{color:#64748b;margin-top:6px}'
+			+ '.dsh-pc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}'
+			+ '.dsh-pc-opt{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:5px 7px;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc;color:#1e293b;font-size:12px;cursor:pointer;user-select:none;transition:background .12s ease,border-color .12s ease,color .12s ease}'
+			+ '.dsh-pc-opt:hover,.dsh-pc-opt.is-active{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}'
+			+ '.dsh-pc-opt.is-selected{background:#dbeafe;border-color:#3b82f6;color:#1e40af;font-weight:600}'
+			+ '.dsh-pc-opt.is-pinned{background:#fffbeb;border-color:#fde68a}'
+			+ '.dsh-pc-opt.is-pinned.is-selected{background:#fef3c7;border-color:#f59e0b;color:#92400e}'
+			+ '.dsh-pc-opt-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto;min-width:0}'
+			+ '.dsh-pc-pin{border:0;background:transparent;padding:0 2px;cursor:pointer;font-size:12px;line-height:1;opacity:.35;flex:0 0 auto;transition:opacity .12s ease,transform .12s ease}'
+			+ '.dsh-pc-opt:hover .dsh-pc-pin,.dsh-pc-pin.is-on{opacity:1}'
+			+ '.dsh-pc-pin:hover{transform:scale(1.18)}'
+			+ '.dsh-pc-empty{padding:10px 6px;text-align:center;color:#94a3b8;font-size:12px}';
+		targetDoc.head.appendChild(st);
+	}
+
+	/**
+	 * 通用 2 列网格增强下拉框：支持拼音模糊搜索、基地/社区双钉选置顶、方向键/回车选中、空格键首尾循环切换。
+	 */
+	function createPlaceCombo(opts) {
+		var o = opts || {};
+		var doc = o.doc || document;
+		var kind = o.kind || 'base';
+		ensurePlaceComboStyles(doc);
+
+		var wrap = doc.createElement('div');
+		wrap.className = 'dsh-pc-wrap';
+		var input = doc.createElement('input');
+		input.type = 'text';
+		input.autocomplete = 'off';
+		if (o.id) input.id = o.id;
+		input.className = 'dsh-pc-input' + (o.inputClass ? (' ' + o.inputClass) : '');
+		input.placeholder = o.placeholder || '输入拼音/汉字搜索，空格切换';
+		var arrow = doc.createElement('span');
+		arrow.className = 'dsh-pc-arrow';
+		arrow.textContent = '▾';
+		var pop = doc.createElement('div');
+		pop.className = 'dsh-pc-pop';
+		wrap.appendChild(input);
+		wrap.appendChild(arrow);
+		wrap.appendChild(pop);
+
+		var state = {
+			rawOptions: [],
+			sortedOptions: [],
+			visibleOptions: [],
+			value: '',
+			label: '',
+			open: false,
+			activeIdx: 0,
+			query: '',
+		};
+
+		var resort = function () {
+			state.sortedOptions = sortPlaceOptionsWithPins(state.rawOptions, qfReadPins(kind));
+		};
+
+		var computeVisible = function () {
+			var q = String(state.query || '').trim();
+			if (!q) {
+				state.visibleOptions = state.sortedOptions.slice();
+				return;
+			}
+			var scored = [];
+			for (var i = 0; i < state.sortedOptions.length; i += 1) {
+				var it = state.sortedOptions[i];
+				var sc = matchPlaceQuery(it.label, q);
+				if (sc > 0) scored.push({ item: it, score: sc, idx: i });
+			}
+			scored.sort(function (a, b) {
+				if (b.score !== a.score) return b.score - a.score;
+				if (Boolean(b.item.pinned) !== Boolean(a.item.pinned)) return b.item.pinned ? 1 : -1;
+				return a.idx - b.idx;
+			});
+			state.visibleOptions = scored.map(function (s) { return s.item; });
+		};
+
+		var selectItem = function (item, meta) {
+			var changed = item ? (state.value !== item.value) : Boolean(state.value);
+			state.value = item ? item.value : '';
+			state.label = item ? item.label : '';
+			state.query = '';
+			input.value = state.label;
+			if (meta && meta.closePop !== false) closePop();
+			else if (state.open) renderPop();
+			if ((changed || (meta && meta.forceNotify)) && typeof o.onChange === 'function') {
+				o.onChange(item || null, meta || {});
+			}
+		};
+
+		var renderPop = function () {
+			resort();
+			computeVisible();
+			pop.innerHTML = '';
+			var tip = doc.createElement('div');
+			tip.className = 'dsh-pc-tip';
+			tip.innerHTML = '<span>拼音模糊搜 · 空格循环下一项</span><span>点 📌 钉住常用</span>';
+			pop.appendChild(tip);
+
+			var list = state.visibleOptions;
+			if (!list.length) {
+				var emp = doc.createElement('div');
+				emp.className = 'dsh-pc-empty';
+				emp.textContent = state.rawOptions.length ? '没有匹配项' : (o.emptyText || '暂无可选项');
+				pop.appendChild(emp);
+				return;
+			}
+			if (state.activeIdx >= list.length) state.activeIdx = 0;
+			if (state.activeIdx < 0) state.activeIdx = list.length - 1;
+
+			var pinnedList = [];
+			var normalList = [];
+			list.forEach(function (it, idx) {
+				var entry = { item: it, idx: idx };
+				if (it.pinned && !state.query) pinnedList.push(entry);
+				else normalList.push(entry);
+			});
+
+			var appendGroup = function (entries, titleText, isAll) {
+				if (!entries.length) return;
+				if (titleText) {
+					var lbl = doc.createElement('div');
+					lbl.className = 'dsh-pc-sec-lbl' + (isAll ? ' is-all' : '');
+					lbl.textContent = titleText;
+					pop.appendChild(lbl);
+				}
+				var grid = doc.createElement('div');
+				grid.className = 'dsh-pc-grid';
+				entries.forEach(function (en) {
+					var it = en.item;
+					var btn = doc.createElement('div');
+					btn.className = 'dsh-pc-opt'
+						+ (it.pinned ? ' is-pinned' : '')
+						+ (it.value === state.value ? ' is-selected' : '')
+						+ (en.idx === state.activeIdx ? ' is-active' : '');
+					var txt = doc.createElement('span');
+					txt.className = 'dsh-pc-opt-txt';
+					txt.textContent = it.label;
+					txt.title = it.label;
+					var pinBtn = doc.createElement('button');
+					pinBtn.type = 'button';
+					pinBtn.className = 'dsh-pc-pin' + (it.pinned ? ' is-on' : '');
+					pinBtn.textContent = '📌';
+					pinBtn.title = it.pinned ? '取消钉选' : '钉住置顶';
+					pinBtn.addEventListener('mousedown', function (ev) {
+						if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+						qfTogglePin(kind, it.value);
+						renderPop();
+					});
+					btn.addEventListener('mousedown', function (ev) {
+						if (ev) ev.preventDefault();
+						selectItem(it, { source: 'click', closePop: true });
+					});
+					btn.appendChild(txt);
+					btn.appendChild(pinBtn);
+					grid.appendChild(btn);
+				});
+				pop.appendChild(grid);
+			};
+
+			if (pinnedList.length) {
+				appendGroup(pinnedList, '📌 常用置顶', false);
+				appendGroup(normalList, '全部选项', true);
+			} else {
+				appendGroup(normalList, '', false);
+			}
+		};
+
+		var openPop = function () {
+			if (state.open) return;
+			state.open = true;
+			state.query = '';
+			resort();
+			var curIdx = -1;
+			for (var i = 0; i < state.sortedOptions.length; i += 1) {
+				if (state.sortedOptions[i].value === state.value) { curIdx = i; break; }
+			}
+			state.activeIdx = curIdx >= 0 ? curIdx : 0;
+			setClassFlag(pop, 'is-open', true);
+			renderPop();
+		};
+
+		var closePop = function () {
+			if (!state.open) return;
+			state.open = false;
+			state.query = '';
+			setClassFlag(pop, 'is-open', false);
+			input.value = state.label;
+		};
+
+		input.addEventListener('focus', function () {
+			openPop();
+			try { if (input.value && typeof input.select === 'function') input.select(); } catch (e) { /* ignore */ }
+		});
+		input.addEventListener('click', function () {
+			if (!state.open) openPop();
+		});
+		input.addEventListener('input', function () {
+			state.query = String(input.value || '').trim();
+			state.activeIdx = 0;
+			if (!state.open) {
+				state.open = true;
+				setClassFlag(pop, 'is-open', true);
+			}
+			renderPop();
+		});
+		input.addEventListener('keydown', function (ev) {
+			if (!ev) return;
+			if (ev.isComposing || ev.keyCode === 229) return;
+			if (ev.key === ' ' || ev.code === 'Space') {
+				ev.preventDefault();
+				resort();
+				var nextVal = cycleNextOptionValue(state.sortedOptions, state.value);
+				if (!nextVal) return;
+				var hit = null;
+				for (var i = 0; i < state.sortedOptions.length; i += 1) {
+					if (state.sortedOptions[i].value === nextVal) {
+						hit = state.sortedOptions[i];
+						state.activeIdx = i;
+						break;
+					}
+				}
+				if (hit) selectItem(hit, { source: 'space', closePop: false });
+				return;
+			}
+			if (ev.key === 'Escape') {
+				if (state.open) {
+					ev.preventDefault();
+					closePop();
+				}
+				return;
+			}
+			if (ev.key === 'Tab') {
+				closePop();
+				return;
+			}
+			if (!state.open && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+				ev.preventDefault();
+				openPop();
+				return;
+			}
+			if (!state.open) return;
+			var len = state.visibleOptions.length;
+			if (!len) return;
+			if (ev.key === 'ArrowRight') {
+				ev.preventDefault();
+				state.activeIdx = (state.activeIdx + 1) % len;
+				renderPop();
+			} else if (ev.key === 'ArrowLeft') {
+				ev.preventDefault();
+				state.activeIdx = (state.activeIdx - 1 + len) % len;
+				renderPop();
+			} else if (ev.key === 'ArrowDown') {
+				ev.preventDefault();
+				state.activeIdx = (state.activeIdx + 2) % len;
+				renderPop();
+			} else if (ev.key === 'ArrowUp') {
+				ev.preventDefault();
+				state.activeIdx = (state.activeIdx - 2 + len * 2) % len;
+				renderPop();
+			} else if (ev.key === 'Enter') {
+				ev.preventDefault();
+				var picked = state.visibleOptions[state.activeIdx] || state.visibleOptions[0];
+				if (picked) selectItem(picked, { source: 'enter', closePop: true });
+			}
+		});
+		input.addEventListener('blur', function () {
+			window.setTimeout(function () {
+				var active = doc.activeElement;
+				if (active && wrap.contains(active)) return;
+				closePop();
+			}, 120);
+		});
+
+		return {
+			el: wrap,
+			input: input,
+			setOptions: function (list, setOpts) {
+				var so = setOpts || {};
+				state.rawOptions = Array.isArray(list) ? list.slice() : [];
+				resort();
+				var want = so.keepValue != null ? String(so.keepValue).trim() : '';
+				var hit = null;
+				if (want) {
+					for (var i = 0; i < state.sortedOptions.length; i += 1) {
+						if (state.sortedOptions[i].value === want) { hit = state.sortedOptions[i]; break; }
+					}
+				}
+				if (!hit && so.autoSelectFirst && state.sortedOptions.length) {
+					hit = state.sortedOptions[0];
+				}
+				state.value = hit ? hit.value : '';
+				state.label = hit ? hit.label : '';
+				if (!state.open) input.value = state.label;
+				if (so.placeholder != null) input.placeholder = so.placeholder;
+				if (state.open) renderPop();
+				if (so.notify && typeof o.onChange === 'function') {
+					o.onChange(hit || null, { source: 'auto' });
+				}
+				return hit;
+			},
+			setValue: function (val, fallbackLabel) {
+				var v = String(val == null ? '' : val).trim();
+				resort();
+				var hit = null;
+				for (var i = 0; i < state.sortedOptions.length; i += 1) {
+					if (state.sortedOptions[i].value === v) { hit = state.sortedOptions[i]; break; }
+				}
+				state.value = v;
+				state.label = hit ? hit.label : (v ? String(fallbackLabel || v) : '');
+				if (!state.open) input.value = state.label;
+				if (state.open) renderPop();
+			},
+			getValue: function () { return state.value; },
+			getLabel: function () { return state.label; },
+			close: closePop,
+		};
+	}
+
+	/**
+	 * 增强原生「新增」表单（/XianxiaZp/Yaoyue/Post）的基地与社区下拉：
+	 * - 打开时严格保持基地/社区留白；
+	 * - 基地与社区均使用 2 列网格 + 拼音模糊搜 + 钉选置顶 + 空格循环；
+	 * - 选完基地后实时拉取社区并自动默认选中第 1 项（不再停在「请选择社区」）。
+	 */
+	function enhanceNativeFormPlaceSelects(doc) {
+		if (!doc || !doc.querySelector || doc.__dshPlaceComboMounted) return;
+		var jdSel = doc.querySelector('select[name="jd_user_sn"]');
+		var orgSel = doc.querySelector('select[name="organize_id"]');
+		if (!jdSel || !orgSel) return;
+		doc.__dshPlaceComboMounted = true;
+
+		var readSelectOpts = function (sel) {
+			var out = [];
+			if (!sel || !sel.options) return out;
+			for (var i = 0; i < sel.options.length; i += 1) {
+				var opt = sel.options[i];
+				var v = String(opt.value || '').trim();
+				var l = String(opt.textContent || opt.text || '').trim();
+				if (!v || l === '请选择' || l === '全部') continue;
+				out.push({ value: v, label: l || v });
+			}
+			return out;
+		};
+
+		var hideLayuiSelect = function (sel) {
+			if (!sel) return;
+			var sib = sel.nextElementSibling;
+			if (sib && String(sib.className || '').indexOf('layui-form-select') >= 0) {
+				sib.style.display = 'none';
+			}
+			sel.style.display = 'none';
+		};
+
+		var writeNativeOrgOptions = function (list, selectedVal) {
+			orgSel.innerHTML = '';
+			var ph = doc.createElement('option');
+			ph.value = '';
+			ph.text = '请选择';
+			orgSel.appendChild(ph);
+			(list || []).forEach(function (it) {
+				var op = doc.createElement('option');
+				op.value = it.value;
+				op.text = it.label;
+				op.textContent = it.label;
+				orgSel.appendChild(op);
+			});
+			orgSel.value = selectedVal || '';
+		};
+
+		var orgCombo = createPlaceCombo({
+			doc: doc,
+			kind: 'org',
+			placeholder: '请先选基地（选后默认第1项，空格切换）',
+			inputClass: 'is-native',
+			emptyText: '请先选择基地',
+			onChange: function (item) {
+				var v = item ? item.value : '';
+				orgSel.value = v;
+				if (!doc.__dshUserEdited) doc.__dshUserEdited = {};
+				doc.__dshUserEdited.organize_id = true;
+				syncPagePost(doc);
+				if (v) refreshCount(doc);
+			},
+		});
+
+		var baseCombo = createPlaceCombo({
+			doc: doc,
+			kind: 'base',
+			placeholder: '输入拼音/汉字搜基地，空格切换',
+			inputClass: 'is-native',
+			onChange: function (item) {
+				var v = item ? item.value : '';
+				jdSel.value = v;
+				if (!doc.__dshUserEdited) doc.__dshUserEdited = {};
+				doc.__dshUserEdited.jd_user_sn = true;
+				syncPagePost(doc);
+				if (!v) {
+					writeNativeOrgOptions([], '');
+					orgCombo.setOptions([], { placeholder: '请先选基地' });
+					return;
+				}
+				orgCombo.setOptions([], { placeholder: '加载社区中…' });
+				fetchCommunitiesByBase(v).then(function (list) {
+					var picked = orgCombo.setOptions(list, {
+						autoSelectFirst: true,
+						placeholder: list.length ? '拼音搜社区，空格循环下一项' : '该基地暂无社区',
+					});
+					var firstVal = picked ? picked.value : '';
+					writeNativeOrgOptions(list, firstVal);
+					if (firstVal) {
+						doc.__dshUserEdited.organize_id = true;
+						syncPagePost(doc);
+						refreshCount(doc);
+					}
+				}).catch(function () {
+					orgCombo.setOptions([], { placeholder: '社区加载失败' });
+				});
+			},
+		});
+
+		var mountAfter = function (sel, comboEl) {
+			var parent = sel.parentNode;
+			if (!parent) return;
+			hideLayuiSelect(sel);
+			parent.appendChild(comboEl);
+		};
+		mountAfter(jdSel, baseCombo.el);
+		mountAfter(orgSel, orgCombo.el);
+
+		var initBases = readSelectOpts(jdSel);
+		baseCombo.setOptions(initBases, { keepValue: jdSel.value || '' });
+		if (jdSel.value) {
+			var initOrgs = readSelectOpts(orgSel);
+			if (initOrgs.length) {
+				orgCombo.setOptions(initOrgs, { keepValue: orgSel.value || '' });
+			} else if (orgSel.value) {
+				orgCombo.setValue(orgSel.value, orgSel.value);
+			}
+		}
+
+		// 轻同步：防止 Layui 延迟渲染重新把原生下拉显出来，或工作台 #dsh-fill= 写入值时未反映到输入框
+		var syncTimer = window.setInterval(function () {
+			if (!isDocAlive(doc) || !doc.querySelector || !doc.querySelector('select[name="jd_user_sn"]')) {
+				window.clearInterval(syncTimer);
+				return;
+			}
+			hideLayuiSelect(jdSel);
+			hideLayuiSelect(orgSel);
+			if (jdSel.value && jdSel.value !== baseCombo.getValue()) {
+				var latestBases = readSelectOpts(jdSel);
+				if (latestBases.length) baseCombo.setOptions(latestBases, { keepValue: jdSel.value });
+				else baseCombo.setValue(jdSel.value);
+			}
+			if (orgSel.value && orgSel.value !== orgCombo.getValue()) {
+				var latestOrgs = readSelectOpts(orgSel);
+				if (latestOrgs.length) orgCombo.setOptions(latestOrgs, { keepValue: orgSel.value });
+				else orgCombo.setValue(orgSel.value);
+			}
+		}, 500);
+		recordWatcher(doc, 'placeComboTimer', syncTimer);
+	}
+
 	function mountQuickFillSection(host) {
 		if (!host) return;
 		ensureQuickFillStyles();
@@ -7828,7 +8453,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		var bar = qfEl('div', { className: 'dsh-qf-bar', id: 'dsh-qf-bar' }, [
 			qfEl('div', { className: 'dsh-qf-bar-left' }, [
 				qfEl('span', { className: 'dsh-qf-title', text: '快捷填表 & 定时抢号' }),
-				qfEl('span', { className: 'dsh-qf-sub', text: '实时联动基地/社区 · 兼容工作台 JSON · 支持凌晨排队抢号' }),
+				qfEl('span', { className: 'dsh-qf-sub', text: '拼音搜索 · 常用钉选 · 空格循环 · 凌晨极速抢号' }),
 				badgeEl,
 			]),
 			toggleBtn,
@@ -7840,23 +8465,58 @@ function summarizeScheduleQueue(tasks, nowTs) {
 			statusEl.className = 'dsh-qf-status' + (kind === 'err' ? ' is-err' : (kind === 'ok' ? ' is-ok' : ''));
 		};
 
-		// 工作台 JSON 兼容粘贴区（默认收起）
-		var jsonArea = qfEl('textarea', {
-			className: 'dsh-qf-json-area',
-			id: 'dsh-qf-json-area',
-			placeholder: '粘贴工作台「复制核心信息」生成的 JSON（含 app: "dsh-04-invite"），点解析自动回填下方表单…',
-		});
-		var jsonApplyBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm accent', text: '解析并回填' });
-		var jsonCloseBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', text: '收起' });
-		var jsonWrap = qfEl('div', { className: 'dsh-qf-json-wrap', id: 'dsh-qf-json-wrap' }, [
-			jsonArea,
-			qfEl('div', { className: 'dsh-qf-inline', css: 'margin-top:6px;justify-content:flex-end' }, [jsonCloseBtn, jsonApplyBtn]),
+		// 默认岗位（从月报栏迁入此位置，持久化并联动下方本次「面试岗位」）
+		var defaultPostSel = qfEl('select', {
+			className: 'dsh-input',
+			id: 'dsh-hm-post-select',
+			title: '打开「新增」表单与快捷填表时默认选中的面试岗位，不影响月报统计范围',
+		}, [qfEl('option', { value: '', text: '不选择' })].concat(
+			POST_OPTIONS.map(function (p) { return qfEl('option', { value: p, text: p }); })
+		));
+		defaultPostSel.value = readHomePost();
+		var defaultPostWrap = qfEl('div', { className: 'dsh-qf-inline' }, [
+			qfEl('span', { css: 'font-size:12px;color:#64748b;font-weight:600', text: '默认岗位：' }),
+			defaultPostSel,
 		]);
-		var openJsonBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-btn-sm', id: 'dsh-qf-open-json', text: '粘贴工作台 JSON' });
 
-		// 表单控件
-		var baseSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-base' }, [qfEl('option', { value: '', text: '展开后加载基地…' })]);
-		var orgSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-org' }, [qfEl('option', { value: '', text: '请先选基地' })]);
+		// 表单控件：基地/社区升级为 2 列网格 + 拼音模糊搜索 + 双钉选 + 空格循环
+		var orgCombo = createPlaceCombo({
+			doc: document,
+			kind: 'org',
+			id: 'dsh-qf-org',
+			placeholder: '请先选基地（选后默认第1项，空格切换）',
+			emptyText: '请先选择基地',
+		});
+		var loadCommunitiesForSelectedBase = function (jdVal, wantOrgId) {
+			var jd = String(jdVal || '').trim();
+			if (!jd) {
+				orgCombo.setOptions([], { placeholder: '请先选基地' });
+				return Promise.resolve([]);
+			}
+			orgCombo.setOptions([], { placeholder: '加载社区中…' });
+			return fetchCommunitiesByBase(jd).then(function (list) {
+				orgCombo.setOptions(list, {
+					keepValue: wantOrgId || '',
+					autoSelectFirst: !wantOrgId,
+					placeholder: list.length ? '拼音搜社区，空格循环下一项' : '该基地暂无社区',
+				});
+				return list;
+			}).catch(function (err) {
+				orgCombo.setOptions([], { placeholder: '社区加载失败' });
+				setStatus('拉取社区失败：' + (err && err.message ? err.message : err), 'err');
+				return [];
+			});
+		};
+		var baseCombo = createPlaceCombo({
+			doc: document,
+			kind: 'base',
+			id: 'dsh-qf-base',
+			placeholder: '展开后加载基地（拼音搜 / 空格切换）',
+			onChange: function (item) {
+				loadCommunitiesForSelectedBase(item ? item.value : '', '');
+			},
+		});
+
 		var wxNameInp = qfEl('input', { type: 'text', className: 'dsh-input', id: 'dsh-qf-wxname', placeholder: '微信名' });
 		var wxIdInp = qfEl('input', { type: 'text', className: 'dsh-input', id: 'dsh-qf-wxid', placeholder: '微信号（选填）' });
 		var bossInp = qfEl('input', { type: 'text', className: 'dsh-input', id: 'dsh-qf-boss', placeholder: 'BOSS 名称（选填）' });
@@ -7872,7 +8532,16 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		var postSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-post' }, [qfEl('option', { value: '', text: '不选择' })].concat(
 			POST_OPTIONS.map(function (p) { return qfEl('option', { value: p, text: p }); })
 		));
-		postSel.value = readHomePost();
+		postSel.value = defaultPostSel.value;
+
+		defaultPostSel.addEventListener('change', function () {
+			var nextPost = saveHomePost(defaultPostSel.value);
+			defaultPostSel.value = nextPost;
+			postSel.value = nextPost;
+			if (typeof dashState === 'object' && dashState) dashState.post = nextPost;
+			setStatus('默认岗位已更新为：' + (nextPost || '不选择') + '（已同步至下方「面试岗位」）', 'ok');
+		});
+
 		var genderSel = qfEl('select', { className: 'dsh-input', id: 'dsh-qf-gender' }, [
 			qfEl('option', { value: '男', text: '男' }),
 			qfEl('option', { value: '女', text: '女' }),
@@ -7908,7 +8577,7 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		quick002Btn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(2)); });
 		quick005Btn.addEventListener('click', function () { runAtInp.value = qfFormatDateTimeLocal(qfNextMidnightTs(5)); });
 
-		var fillNowBtn = qfEl('button', { type: 'button', className: 'dsh-btn primary', id: 'dsh-qf-fill-now', text: '立即一键填表（不提交）' });
+		var fillNowBtn = qfEl('button', { type: 'button', className: 'dsh-btn primary', id: 'dsh-qf-fill-now', text: '立即一键填表' });
 		var addQueueBtn = qfEl('button', { type: 'button', className: 'dsh-btn dsh-qf-btn-amber', id: 'dsh-qf-add-queue', text: '加入定时抢号队列' });
 		var clearFormBtn = qfEl('button', { type: 'button', className: 'dsh-btn', text: '清空联系人' });
 
@@ -7935,31 +8604,20 @@ function summarizeScheduleQueue(tasks, nowTs) {
 			}
 		};
 
-		var loadCommunitiesForSelectedBase = function (wantOrgId) {
-			var jd = String(baseSel.value || '').trim();
-			if (!jd) {
-				fillSelectOptions(orgSel, [], '请先选基地', '');
-				return Promise.resolve([]);
-			}
-			fillSelectOptions(orgSel, [], '加载社区中…', '');
-			return fetchCommunitiesByBase(jd).then(function (list) {
-				fillSelectOptions(orgSel, list, list.length ? '请选择社区' : '该基地暂无社区', wantOrgId || '');
-				return list;
-			}).catch(function (err) {
-				fillSelectOptions(orgSel, [], '社区加载失败', '');
-				setStatus('拉取社区失败：' + (err && err.message ? err.message : err), 'err');
-				return [];
-			});
-		};
-
 		var ensureMetaLoaded = function () {
 			if (metaLoaded && qfFormMeta) return Promise.resolve(qfFormMeta);
 			setStatus('正在同步站点基地与表单选项…');
 			return fetchPostFormMeta().then(function (meta) {
 				metaLoaded = true;
-				fillSelectOptions(baseSel, meta.bases, '请选择基地', baseSel.value);
+				baseCombo.setOptions(meta.bases, {
+					keepValue: baseCombo.getValue(),
+					placeholder: '拼音/汉字搜基地，空格切换',
+				});
 				if (meta.channels && meta.channels.length) fillSelectOptions(channelSel, meta.channels, null, channelSel.value || FIXED.channel || '1');
-				if (meta.posts && meta.posts.length) fillSelectOptions(postSel, meta.posts, '不选择', postSel.value || readHomePost());
+				if (meta.posts && meta.posts.length) {
+					fillSelectOptions(defaultPostSel, meta.posts, '不选择', readHomePost());
+					fillSelectOptions(postSel, meta.posts, '不选择', postSel.value || defaultPostSel.value);
+				}
 				if (meta.genders && meta.genders.length) fillSelectOptions(genderSel, meta.genders, null, genderSel.value || FIXED.gender || '男');
 				setStatus('已同步站点最新基地（' + meta.bases.length + ' 个）', 'ok');
 				return meta;
@@ -7969,21 +8627,12 @@ function summarizeScheduleQueue(tasks, nowTs) {
 			});
 		};
 
-		baseSel.addEventListener('change', function () {
-			loadCommunitiesForSelectedBase('');
-		});
-
-		var selectedOptionText = function (sel) {
-			var idx = sel && typeof sel.selectedIndex === 'number' ? sel.selectedIndex : -1;
-			return (idx >= 0 && sel.options && sel.options[idx]) ? String(sel.options[idx].textContent || '').trim() : '';
-		};
-
 		var collectDraft = function () {
 			return normalizeQuickFillDraft({
-				jd_user_sn: baseSel.value,
-				organize_id: orgSel.value,
-				baseName: selectedOptionText(baseSel),
-				communityName: selectedOptionText(orgSel),
+				jd_user_sn: baseCombo.getValue(),
+				organize_id: orgCombo.getValue(),
+				baseName: baseCombo.getLabel(),
+				communityName: orgCombo.getLabel(),
 				zp_channel: channelSel.value,
 				post: postSel.value,
 				gender: genderSel.value,
@@ -7992,49 +8641,8 @@ function summarizeScheduleQueue(tasks, nowTs) {
 				boss_username: bossInp.value,
 				dateMode: dateModeSel.value,
 				targetDate: targetDateInp.value,
-			}, { zp_channel: FIXED.channel || '1', post: readHomePost(), gender: FIXED.gender || '男' });
+			}, { zp_channel: FIXED.channel || '1', post: defaultPostSel.value, gender: FIXED.gender || '男' });
 		};
-
-		var applyDraftToForm = function (d) {
-			if (!d) return Promise.resolve();
-			return ensureMetaLoaded().then(function () {
-				if (d.jd_user_sn) baseSel.value = d.jd_user_sn;
-				if (d.zp_channel) channelSel.value = d.zp_channel;
-				postSel.value = d.post != null ? d.post : '';
-				if (d.gender) genderSel.value = d.gender;
-				wxNameInp.value = d.wechat_username || '';
-				wxIdInp.value = d.wechat_user_id || '';
-				bossInp.value = d.boss_username || '';
-				dateModeSel.value = d.dateMode === 'fixed' ? 'fixed' : 'auto';
-				targetDateInp.style.display = dateModeSel.value === 'fixed' ? '' : 'none';
-				if (d.targetDate) targetDateInp.value = d.targetDate;
-				if (d.jd_user_sn) {
-					return loadCommunitiesForSelectedBase(d.organize_id || '');
-				}
-				return [];
-			});
-		};
-
-		openJsonBtn.addEventListener('click', function () {
-			var open = jsonWrap.className.indexOf('is-open') < 0;
-			setClassFlag(jsonWrap, 'is-open', open);
-			if (open) jsonArea.focus();
-		});
-		jsonCloseBtn.addEventListener('click', function () {
-			setClassFlag(jsonWrap, 'is-open', false);
-		});
-		jsonApplyBtn.addEventListener('click', function () {
-			var parsed = parseQuickFillJsonInput(jsonArea.value);
-			if (!parsed) {
-				setStatus('未识别到工作台核心信息 JSON（需包含 app: "dsh-04-invite" 和 payload）', 'err');
-				return;
-			}
-			applyDraftToForm(parsed).then(function () {
-				setClassFlag(jsonWrap, 'is-open', false);
-				jsonArea.value = '';
-				setStatus('已从工作台 JSON 回填：' + (parsed.communityName || parsed.organize_id) + ' / ' + qfDraftContactLabel(parsed), 'ok');
-			});
-		});
 
 		clearFormBtn.addEventListener('click', function () {
 			wxNameInp.value = '';
@@ -8205,12 +8813,11 @@ function summarizeScheduleQueue(tasks, nowTs) {
 		var body = qfEl('div', { className: 'dsh-qf-body is-collapsed', id: 'dsh-qf-body' }, [
 			qfEl('div', { className: 'dsh-qf-row', css: 'margin-top:0;margin-bottom:8px' }, [
 				statusEl,
-				openJsonBtn,
+				defaultPostWrap,
 			]),
-			jsonWrap,
 			qfEl('div', { className: 'dsh-qf-grid' }, [
-				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '基地 *' }), baseSel]),
-				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '社区 *' }), orgSel]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '基地 *' }), baseCombo.el]),
+				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '社区 *' }), orgCombo.el]),
 				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '微信名' }), wxNameInp]),
 				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: '微信号' }), wxIdInp]),
 				qfEl('div', { className: 'dsh-qf-field' }, [qfEl('label', { text: 'BOSS 名称' }), bossInp]),
