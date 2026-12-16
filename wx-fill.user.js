@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.1.3
+// @version      3.1.4
 // @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
 // @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
 // @author       annan
@@ -11,7 +11,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.1.3 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.4 二合一版）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +23,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.1.3';
+	var VERSION = '3.1.4';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -1835,6 +1835,50 @@ function parsePostFormMetaFromHtml(html) {
 	};
 }
 
+function describePostFormMetaFailure(status, finalUrl, html) {
+	var code = Number(status || 0);
+	var url = String(finalUrl || '').trim();
+	var txt = String(html == null ? '' : html);
+	var hasLoginHint = (url.indexOf('/Basic/Auth/Login') >= 0 || txt.indexOf('/Basic/Auth/Login') >= 0)
+		&& txt.indexOf('jd_user_sn') < 0;
+	if (hasLoginHint) {
+		return {
+			isAuthExpired: true,
+			message: '登录已过期，请重新登录' + (code ? ('（HTTP ' + code + '）') : ''),
+		};
+	}
+	var plain = txt
+		.replace(/<script[\s\S]*?<\/script>/gi, ' ')
+		.replace(/<style[\s\S]*?<\/style>/gi, ' ')
+		.replace(/<[^>]+>/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.slice(0, 60);
+	if (code >= 400) {
+		return {
+			isAuthExpired: false,
+			message: '拉取表单页失败（HTTP ' + code + (plain ? ('，' + plain) : '') + '）',
+		};
+	}
+	return {
+		isAuthExpired: false,
+		message: '未解析到基地列表（HTTP ' + (code || 200)
+			+ (plain ? ('，响应：' + plain) : '，空响应')
+			+ '）',
+	};
+}
+
+function shouldWarmupPostFormMeta(nextDelayMs, lastFetchedAt, nowTs, leadMs, freshMs) {
+	var delay = Number(nextDelayMs);
+	var lead = Number(leadMs) > 0 ? Number(leadMs) : 20000;
+	var fresh = Number(freshMs) > 0 ? Number(freshMs) : (5 * 60 * 1000);
+	var now = Number(nowTs) || 0;
+	var fetched = Number(lastFetchedAt) || 0;
+	if (!Number.isFinite(delay) || delay <= 0 || delay > lead) return false;
+	if (fetched > 0 && now >= fetched && (now - fetched) < fresh) return false;
+	return true;
+}
+
 function normalizeQuickFillDraft(input, defaults) {
 	var src = input && typeof input === 'object' ? input : {};
 	var def = defaults && typeof defaults === 'object' ? defaults : {};
@@ -2252,6 +2296,7 @@ function cycleNextOptionValue(options, currentValue) {
 					resolve({
 						ok: xhr.status >= 200 && xhr.status < 300,
 						status: xhr.status,
+						url: String(xhr.responseURL || absUrl || ''),
 						text: function () { return Promise.resolve(bodyText); },
 						json: function () {
 							return Promise.resolve().then(function () { return JSON.parse(bodyText); });
@@ -4258,8 +4303,12 @@ function cycleNextOptionValue(options, currentValue) {
 
 	function isClaimed(doc) {
 		if (!doc) return false;
-		if (doc.__dshWxClipClaimed) return true;
-		return claimedDocs.indexOf(doc) >= 0;
+		try {
+			if (doc.__dshWxClipClaimed) return true;
+			return claimedDocs.indexOf(doc) >= 0;
+		} catch (e) {
+			return false;
+		}
 	}
 
 	function isDocAlive(doc) {
@@ -4589,30 +4638,34 @@ function cycleNextOptionValue(options, currentValue) {
 		}
 		var ticks = 0;
 		var id = window.setInterval(function () {
-			ticks += 1;
-			if (ticks > 150) { window.clearInterval(id); return; }
-			if (!doc.querySelector || !doc.querySelector('[name=yy_interview_date]')) { window.clearInterval(id); return; }
-			renderOnce(doc, state);
-			var edited = doc.__dshUserEdited || userEdited;
-			var filtered = {};
-			var hasAny = false;
-			Object.keys(baseKeep).forEach(function (k) {
-				if (edited[k]) return;
-				var nodes = doc.getElementsByName ? doc.getElementsByName(k) : null;
-				if (nodes && nodes.length && nodes[0].type !== 'radio') {
-					var curVal = String(nodes[0].value == null ? '' : nodes[0].value).trim();
-					if (curVal && curVal !== String(baseKeep[k] == null ? '' : baseKeep[k]).trim()) {
-						edited[k] = true;
-						return;
+			try {
+				ticks += 1;
+				if (ticks > 150) { window.clearInterval(id); return; }
+				if (!isDocAlive(doc) || !doc.querySelector || !doc.querySelector('[name=yy_interview_date]')) { window.clearInterval(id); return; }
+				renderOnce(doc, state);
+				var edited = doc.__dshUserEdited || userEdited;
+				var filtered = {};
+				var hasAny = false;
+				Object.keys(baseKeep).forEach(function (k) {
+					if (edited[k]) return;
+					var nodes = doc.getElementsByName ? doc.getElementsByName(k) : null;
+					if (nodes && nodes.length && nodes[0].type !== 'radio') {
+						var curVal = String(nodes[0].value == null ? '' : nodes[0].value).trim();
+						if (curVal && curVal !== String(baseKeep[k] == null ? '' : baseKeep[k]).trim()) {
+							edited[k] = true;
+							return;
+						}
 					}
+					filtered[k] = baseKeep[k];
+					hasAny = true;
+				});
+				if (!hasAny) return;
+				var again = fillIfEmpty(doc, filtered, names || {});
+				if (again && again.written) {
+					console.log('[邀约助手] 页面把它冲掉了，又补回 ' + again.written + ' 栏');
 				}
-				filtered[k] = baseKeep[k];
-				hasAny = true;
-			});
-			if (!hasAny) return;
-			var again = fillIfEmpty(doc, filtered, names || {});
-			if (again && again.written) {
-				console.log('[邀约助手] 页面把它冲掉了，又补回 ' + again.written + ' 栏');
+			} catch (e) {
+				window.clearInterval(id);
 			}
 		}, 800);
 		recordWatcher(doc, 'formTimer', id);
@@ -4626,41 +4679,45 @@ function cycleNextOptionValue(options, currentValue) {
 		var lastPair = '';
 		var busy = false;
 		var id = window.setInterval(function () {
-			if (isClaimed(doc) || !doc.querySelector || !doc.querySelector('[name=yy_interview_date]')) {
-				window.clearInterval(id);
-				return;
-			}
-			var jd = selectOf(doc, 'jd_user_sn');
-			var org = selectOf(doc, 'organize_id');
-			var time = selectOf(doc, 'yy_interview_date');
-			if (!jd || !org || !time) return;
-			var pair = String(jd.value || '') + '|' + String(org.value || '');
-			if (!jd.value || !org.value) return;
-			if (busy) return;
-			if (pair === lastPair && String(time.value || '').trim()) return;
-			busy = true;
-			nearestSlot(org.value).then(function (slot) {
-				busy = false;
-				if (isClaimed(doc)) return;
-				lastPair = pair;
-				if (!slot.ok) {
-					syncPagePost(doc);
-					toast('这几天都没空档：时间段要你自己定（' + slot.error + '）', true);
+			try {
+				if (!isDocAlive(doc) || isClaimed(doc) || !doc.querySelector || !doc.querySelector('[name=yy_interview_date]')) {
+					window.clearInterval(id);
 					return;
 				}
-				fillForm(doc, {
-					yy_interview_date: slot.date, yy_hour: slot.hour, yy_min: slot.minute,
-				}, {});
-				syncPagePost(doc);
-				if (slot.rawText) writeCountLabel(doc, slot.rawText);
-				else refreshCount(doc);
-				ensureFocusSubmit(doc);
-				console.log('[邀约助手] 时间填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '（' + slot.reason + '）');
-				toast('时间已按最近空档填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '\n（' + slot.reason + '）—— 核对后点「提交」');
-			}).catch(function (err) {
-				busy = false;
-				console.log('[邀约助手] 问占用失败：' + err);
-			});
+				var jd = selectOf(doc, 'jd_user_sn');
+				var org = selectOf(doc, 'organize_id');
+				var time = selectOf(doc, 'yy_interview_date');
+				if (!jd || !org || !time) return;
+				var pair = String(jd.value || '') + '|' + String(org.value || '');
+				if (!jd.value || !org.value) return;
+				if (busy) return;
+				if (pair === lastPair && String(time.value || '').trim()) return;
+				busy = true;
+				nearestSlot(org.value).then(function (slot) {
+					busy = false;
+					if (!isDocAlive(doc) || isClaimed(doc)) return;
+					lastPair = pair;
+					if (!slot.ok) {
+						syncPagePost(doc);
+						toast('这几天都没空档：时间段要你自己定（' + slot.error + '）', true);
+						return;
+					}
+					fillForm(doc, {
+						yy_interview_date: slot.date, yy_hour: slot.hour, yy_min: slot.minute,
+					}, {});
+					syncPagePost(doc);
+					if (slot.rawText) writeCountLabel(doc, slot.rawText);
+					else refreshCount(doc);
+					ensureFocusSubmit(doc);
+					console.log('[邀约助手] 时间填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '（' + slot.reason + '）');
+					toast('时间已按最近空档填好：' + slot.date + ' ' + slot.hour + ':' + slot.minute + '\n（' + slot.reason + '）—— 核对后点「提交」');
+				}).catch(function (err) {
+					busy = false;
+					console.log('[邀约助手] 问占用失败：' + err);
+				});
+			} catch (e) {
+				window.clearInterval(id);
+			}
 		}, 800);
 		recordWatcher(doc, 'slotTimer', id);
 	}
@@ -7355,9 +7412,17 @@ function cycleNextOptionValue(options, currentValue) {
 	var QF_MAX_SLOT_RETRIES = 6;
 	var QF_BATCH_GAP_MS = 150;
 	var QF_RETRY_GAP_MS = 120;
+	var QF_WARMUP_LEAD_MS = 20000;
+	var QF_META_FRESH_MS = 10 * 60 * 1000;
+	var QF_PRECHECK_MAX_RETRIES = 3;
+	var QF_PRECHECK_RETRY_MS = 280;
+	var QF_SLOT_ERR_MAX_RETRIES = 2;
+	var QF_SLOT_ERR_RETRY_MS = 250;
 
 	var qfFormMeta = null;
+	var qfFormMetaFetchedAt = 0;
 	var qfFormMetaPromise = null;
+	var qfWarmupInFlight = false;
 	var qfOrgCache = {};
 	var qfSchedTimer = null;
 	var qfSchedFast = false;
@@ -7487,16 +7552,28 @@ function cycleNextOptionValue(options, currentValue) {
 		if (qfFormMeta && !force) return Promise.resolve(qfFormMeta);
 		if (qfFormMetaPromise && !force) return qfFormMetaPromise;
 		qfFormMetaPromise = siteFetch(WX_FORM, { credentials: 'same-origin' }).then(function (r) {
-			if (r && r.ok === false) throw new Error('HTTP ' + r.status);
-			return r.text();
-		}).then(function (html) {
-			var txt = String(html || '');
-			if (txt.indexOf('/Basic/Auth/Login') >= 0 && txt.indexOf('jd_user_sn') < 0) {
-				throw new Error('登录已过期，请重新登录');
+			var status = r && r.status != null ? Number(r.status) : 200;
+			var finalUrl = String((r && r.url) || '');
+			return (r && typeof r.text === 'function' ? r.text() : Promise.resolve('')).then(function (html) {
+				return { ok: !(r && r.ok === false), status: status, finalUrl: finalUrl, html: String(html || '') };
+			});
+		}).then(function (res) {
+			var txt = res.html;
+			if (!res.ok) {
+				var diagHttp = describePostFormMetaFailure(res.status, res.finalUrl, txt);
+				var errHttp = new Error(diagHttp.message);
+				errHttp.isAuthExpired = diagHttp.isAuthExpired;
+				throw errHttp;
 			}
 			var meta = parsePostFormMetaFromHtml(txt);
-			if (!meta.bases.length) throw new Error('未解析到基地列表，请确认页面已登录');
+			if (!meta.bases.length) {
+				var diag = describePostFormMetaFailure(res.status, res.finalUrl, txt);
+				var errParse = new Error(diag.message);
+				errParse.isAuthExpired = diag.isAuthExpired;
+				throw errParse;
+			}
 			qfFormMeta = meta;
+			qfFormMetaFetchedAt = Date.now();
 			qfFormMetaPromise = null;
 			return meta;
 		}).catch(function (err) {
@@ -7624,9 +7701,38 @@ function cycleNextOptionValue(options, currentValue) {
 		} catch (e) { /* ignore */ }
 	}
 
+	function qfFetchPostMetaWithRetry(maxAttempts, retryGapMs) {
+		var limit = Math.max(1, Number(maxAttempts) || QF_PRECHECK_MAX_RETRIES);
+		var gap = Math.max(50, Number(retryGapMs) || QF_PRECHECK_RETRY_MS);
+		var attempt = function (n) {
+			return fetchPostFormMeta(true).catch(function (err) {
+				if ((err && err.isAuthExpired) || n >= limit) throw err;
+				return new Promise(function (resolve, reject) {
+					window.setTimeout(function () {
+						attempt(n + 1).then(resolve, reject);
+					}, gap);
+				});
+			});
+		};
+		return attempt(1);
+	}
+
 	function qfCheckSessionAlive() {
-		return fetchPostFormMeta(true).then(function (meta) {
-			return meta;
+		return qfFetchPostMetaWithRetry(QF_PRECHECK_MAX_RETRIES, QF_PRECHECK_RETRY_MS);
+	}
+
+	/** 批次启动取元数据：10 分钟内刚预热/拉取过则零点直打，不再发 GET /Post；否则短重试并在非登录过期时降级沿用旧缓存。 */
+	function qfGetBatchMeta() {
+		var nowTs = Date.now();
+		if (qfFormMeta && qfFormMeta.postActionUrl && qfFormMetaFetchedAt > 0 && (nowTs - qfFormMetaFetchedAt) <= QF_META_FRESH_MS) {
+			return Promise.resolve(qfFormMeta);
+		}
+		return qfCheckSessionAlive().catch(function (err) {
+			if ((!err || !err.isAuthExpired) && qfFormMeta && qfFormMeta.postActionUrl) {
+				console.log('[邀约助手·定时抢号] 零点预检遇瞬时异常，降级沿用已缓存接口地址直打：' + (err && err.message ? err.message : err));
+				return qfFormMeta;
+			}
+			throw err;
 		});
 	}
 
@@ -7733,8 +7839,9 @@ function cycleNextOptionValue(options, currentValue) {
 			var cDate = today();
 			var excludedSlotKeys = {};
 			var retryCount = 0;
+			var slotErrRetry = 0;
 
-			var metaPromise = batchMeta ? Promise.resolve(batchMeta) : qfCheckSessionAlive();
+			var metaPromise = batchMeta ? Promise.resolve(batchMeta) : qfGetBatchMeta();
 			return metaPromise.then(function (meta) {
 				var attempt = function () {
 					return nearestSlot(draft.organize_id, {
@@ -7746,6 +7853,18 @@ function cycleNextOptionValue(options, currentValue) {
 					}).then(function (slot) {
 						if (!slot || !slot.ok) {
 							var errMsg = (slot && slot.error) || '未找到可约空档';
+							var looksTransient = /GetYyCount|格式|为空|网络|超时/.test(errMsg) && !/满|无可用|已满|不可预约/.test(errMsg);
+							if (looksTransient && slotErrRetry < QF_SLOT_ERR_MAX_RETRIES) {
+								slotErrRetry += 1;
+								qfUpdateTask(taskId, {
+									runningNote: '零点查空档遇瞬时异常，正在第 ' + slotErrRetry + ' 次重试…',
+								});
+								return new Promise(function (resolve, reject) {
+									window.setTimeout(function () {
+										attempt().then(resolve, reject);
+									}, QF_SLOT_ERR_RETRY_MS);
+								});
+							}
 							if (retryCount > 0) errMsg = '已冲突换档重试 ' + retryCount + ' 次，仍无可用空档（' + errMsg + '）';
 							throw new Error(errMsg);
 						}
@@ -7848,11 +7967,22 @@ function cycleNextOptionValue(options, currentValue) {
 			qfSchedFast = wantFast;
 			qfStartScheduler();
 		}
+		if (!qfExecuting && !qfWarmupInFlight && summary.pendingCount > 0
+			&& shouldWarmupPostFormMeta(summary.nextDelayMs, qfFormMetaFetchedAt, nowTs, QF_WARMUP_LEAD_MS, 5 * 60 * 1000)) {
+			qfWarmupInFlight = true;
+			qfFetchPostMetaWithRetry(3, 1500).then(function () {
+				qfWarmupInFlight = false;
+				console.log('[邀约助手·定时抢号] 提前预热成功，到点将直打提交接口');
+			}).catch(function (err) {
+				qfWarmupInFlight = false;
+				console.log('[邀约助手·定时抢号] 提前预热未就绪（到点仍会兜底重试）：' + (err && err.message ? err.message : err));
+			});
+		}
 		if (qfExecuting || !dueTasks.length) return;
 		dueTasks.sort(function (a, b) { return Number(a.runAtTs) - Number(b.runAtTs); });
 		qfExecuting = true;
-		// 整批连抢只在开头检验一次登录态，后续复用 meta 以压缩耗时
-		qfCheckSessionAlive().then(function (batchMeta) {
+		// 优先复用预热缓存零点直打；未命中再短重试，避免零点整 GET /Post 抖动团灭整批
+		qfGetBatchMeta().then(function (batchMeta) {
 			var runNext = function (idx) {
 				if (idx >= dueTasks.length) {
 					qfExecuting = false;
