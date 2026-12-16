@@ -1,9 +1,8 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.1.4
-// @description  页签条上多一个「＋」：同一个页面能开多个页签、各自设筛选条件（在页签上点右键也行）
-// @description  点开「新增」自动预填固定值，选好基地/社区后按空档挑好预约时间；支持工作台 #dsh-fill= 推送与 Alt+Shift+V 粘贴填表（提交由你自己点）
+// @version      3.1.5
+// @description  外宣邀约辅助：主页仪表盘、页签多开与表单自动预填/排班选档。
 // @author       annan
 // @match        http://wx.qgxkt.doupeixun.cn/*
 // @match        https://wx.qgxkt.doupeixun.cn/*
@@ -11,7 +10,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.1.4 二合一版）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.5）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -23,7 +22,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.1.4';
+	var VERSION = '3.1.5';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -2787,7 +2786,6 @@ function cycleNextOptionValue(options, currentValue) {
 					return false;
 				});
 			}
-			console.log('[邀约助手] 页签条上的「＋」挂好了：点它复制当前页签，或在某个页签上点右键');
 		}
 		var rmSelectors = ['.dsh-home-tab', '.dsh-paste-tab', '.dsh-multi-tab'];
 		for (var ri = 0; ri < rmSelectors.length; ri += 1) {
@@ -9399,7 +9397,7 @@ function cycleNextOptionValue(options, currentValue) {
 	 */
 	function diag() {
 		var lines = [];
-		lines.push('[邀约助手] v' + VERSION + '（二合一）');
+		lines.push('[邀约助手] v' + VERSION);
 		var strip = tabStrip();
 		lines.push('页签条：' + (strip ? '有' : '没有') + '　页签数：' + tabCount()
 			+ '　「＋」：' + (strip && strip.querySelector('.dsh-dup-tab') ? '已挂上' : '没挂上')
@@ -9581,8 +9579,9 @@ function cycleNextOptionValue(options, currentValue) {
 	waitForForm();
 	bindShortcut();
 
-	console.log('[邀约助手] 就绪（v' + VERSION + '，二合一版）：页签多开 + 拖拽重命名 + 主页仪表盘 + 自动预填 + 工作台 #dsh-fill= / Alt+Shift+V 粘贴填表。'
-		+ '出问题就在控制台打 __dshWxDiag() 看现场。');
+	if (isTopFrame()) {
+		console.log('[邀约助手] 就绪 v' + VERSION);
+	}
 
 	if (document.body) scheduleMount();
 	else document.addEventListener('DOMContentLoaded', scheduleMount);
