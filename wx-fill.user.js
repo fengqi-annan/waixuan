@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         外宣邀约 · 一键填入（填表助手）
 // @namespace    wx-invite-helper
-// @version      3.1.5
+// @version      3.1.6
 // @description  外宣邀约辅助：主页仪表盘、页签多开与表单自动预填/排班选档。
 // @author       annan
 // @match        http://wx.qgxkt.doupeixun.cn/*
@@ -10,7 +10,7 @@
 // @run-at       document-end
 // ==/UserScript==
 
-/* 外宣邀约 · 一键填入（填表助手 v3.1.5）
+/* 外宣邀约 · 一键填入（填表助手 v3.1.6）
    ① 页签条「＋」或右键页签：同一页面多开页签、各自筛选。
    ② 点开「新增」：自动填固定项（基地/社区留白防错），选完社区自动挑最近可约时段。
    ③ 工作台推 #dsh-fill= 或按 Alt+Shift+V：粘贴核心信息 JSON 一键填入。
@@ -22,7 +22,7 @@
 
 	var FIXED = {"channel":"1","post":"运营","gender":"男"};                  // 固定值：招聘渠道 / 面试岗位 / 性别
 	var WX_FORM = "/XianxiaZp/Yaoyue/Post";               // 「新增」那一页的路径
-	var VERSION = '3.1.5';
+	var VERSION = '3.1.6';
 	// 火狐 Greasemonkey 4 等 WebExtension 隔离沙箱会为 window 套上 Xray 包装：
 	// 1) 沙箱内全局 fetch 禁止传相对路径（会报 "/Basic/... is not a valid URL."），需先补全 origin；
 	// 2) 隔离沙箱下不能调用 Xray 包装过的 window.fetch（传沙箱对象会触发 Permission denied），应直接使用沙箱自身的 fetch 或 XHR。
@@ -7846,8 +7846,8 @@ function cycleNextOptionValue(options, currentValue) {
 						dateMode: draft.dateMode || 'auto',
 						targetDate: draft.targetDate || '',
 						excludedSlotKeys: excludedSlotKeys,
-						// 抢号通常只开放当天：auto 模式下当天全满后最多只多探次日 1 天，未开放即放弃
-						maxDays: draft.dateMode === 'fixed' ? 1 : 2,
+						// auto 模式与常规填表一致，按 DAYS_AHEAD（10 天）逐天向后找最近空档；fixed 模式只查指定日 1 天
+						maxDays: draft.dateMode === 'fixed' ? 1 : 0,
 					}).then(function (slot) {
 						if (!slot || !slot.ok) {
 							var errMsg = (slot && slot.error) || '未找到可约空档';
